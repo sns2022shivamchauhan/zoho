@@ -9,6 +9,61 @@
         "name": "Restaurant POS",
         "location": "creator.page",
         "url": "/app/index.html"
+      },
+      {
+        "name": "Restaurant Dashboard",
+        "location": "creator.page",
+        "url": "/app/dashboard.html"
+      },
+      {
+        "name": "Restaurant Settings",
+        "location": "creator.page",
+        "url": "/app/settings.html"
+      },
+      {
+        "name": "Order History",
+        "location": "creator.page",
+        "url": "/app/history.html"
+      },
+      {
+        "name": "Restaurant Reports Master",
+        "location": "creator.page",
+        "url": "/app/reports.html"
+      },
+      {
+        "name": "Report - Sales Summary",
+        "location": "creator.page",
+        "url": "/app/report-sales.html"
+      },
+      {
+        "name": "Report - Item-wise Dish Sales",
+        "location": "creator.page",
+        "url": "/app/report-items.html"
+      },
+      {
+        "name": "Report - Order Channels",
+        "location": "creator.page",
+        "url": "/app/report-channels.html"
+      },
+      {
+        "name": "Report - Payment & Settlement",
+        "location": "creator.page",
+        "url": "/app/report-payments.html"
+      },
+      {
+        "name": "Report - Table Performance",
+        "location": "creator.page",
+        "url": "/app/report-tables.html"
+      },
+      {
+        "name": "Report - Peak Dining Hours",
+        "location": "creator.page",
+        "url": "/app/report-hourly.html"
+      },
+      {
+        "name": "Report - GST & Tax Report",
+        "location": "creator.page",
+        "url": "/app/report-gst.html"
       }
     ]
   }

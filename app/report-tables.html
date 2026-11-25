@@ -1,0 +1,194 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Khana Khajana - Restaurant Reports Master</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="https://js.zohostatic.com/creator/widgets/version/1.0/widgetsdk-min.js"></script>
+</head>
+<body style="background: var(--bg-main); min-height: 100vh; height: 100vh; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column;">
+  <!-- TOP HEADER NAVBAR -->
+  <header class="pos-header">
+    <div class="header-left">
+      <span class="brand-icon">📈</span>
+      <div>
+        <h1 class="brand-title">Restaurant Reports Master</h1>
+        <span class="brand-subtitle">Financial, Sales & Operational Intelligence</span>
+      </div>
+    </div>
+
+    <!-- QUICK SHORTCUT LINKS -->
+    <nav class="pos-nav-tabs">
+      <a href="javascript:void(0)" onclick="navigatePosTab('pos')" class="nav-tab">
+        🛒 New Order (POS)
+      </a>
+      <a href="javascript:void(0)" onclick="navigatePosTab('kot')" class="nav-tab">
+        👨‍🍳 Kitchen Display (KOT)
+      </a>
+      <a href="javascript:void(0)" onclick="navigatePosTab('bills')" class="nav-tab">
+        🧾 Active Bills
+      </a>
+    </nav>
+
+    <div class="header-right">
+      <div class="clock-box" id="live-clock">--:--:--</div>
+      <div class="status-indicator">
+        <span class="dot"></span> <span id="sync-status">Connecting to Zoho...</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- REPORTS MASTER CONTAINER -->
+  <main class="reports-layout">
+    <!-- REPORT CONTROLS & DATE FILTER BAR -->
+    <div class="reports-filter-bar">
+      <div class="reports-header-text">
+        <h2 id="rep-title">📊 Sales Summary Report</h2>
+        <p id="rep-subtitle">Consolidated revenue, order counts, tax breakdown and average ticket size</p>
+      </div>
+
+      <div class="reports-actions">
+        <button class="btn btn-secondary" onclick="exportReportToCSV()">📥 Export CSV</button>
+        <button class="btn btn-secondary" onclick="printCurrentReport()">🖨️ Print</button>
+        <button class="btn btn-refresh" id="rep-refresh-btn" onclick="refreshReports()">🔄 Refresh</button>
+      </div>
+    </div>
+
+    <!-- ADVANCED MULTI-FILTER PANEL (DATE, NAME, CHANNEL, PAYMENT, TABLE) -->
+        <!-- ADVANCED MULTI-FILTER PANEL (DATE, NAME, CHANNEL, PAYMENT, TABLE) -->
+    <div class="rep-advanced-filter-card">
+      <div class="rep-filter-row rep-filter-row-top">
+        <!-- Date Presets -->
+        <div class="rep-filter-group">
+          <label class="rep-filter-label">📅 Quick Date:</label>
+          <div class="dash-time-filters">
+            <button class="dash-pill-btn active" id="rep-filter-today" onclick="setReportDateFilter('today')">Today</button>
+            <button class="dash-pill-btn" id="rep-filter-yesterday" onclick="setReportDateFilter('yesterday')">Yesterday</button>
+            <button class="dash-pill-btn" id="rep-filter-week" onclick="setReportDateFilter('week')">Last 7 Days</button>
+            <button class="dash-pill-btn" id="rep-filter-month" onclick="setReportDateFilter('month')">This Month</button>
+            <button class="dash-pill-btn" id="rep-filter-all" onclick="setReportDateFilter('all')">All Time</button>
+          </div>
+        </div>
+
+        <!-- Custom Date Range -->
+        <div class="rep-filter-group rep-date-picker-group">
+          <label class="rep-filter-label">📆 Custom Range:</label>
+          <div class="rep-date-inputs">
+            <input type="date" id="rep-from-date" class="rep-date-control" title="Start Date" onchange="setReportCustomDate()">
+            <span class="rep-date-sep">to</span>
+            <input type="date" id="rep-to-date" class="rep-date-control" title="End Date" onchange="setReportCustomDate()">
+          </div>
+        </div>
+      </div>
+
+      <div class="rep-filter-row rep-filter-row-bottom">
+        <!-- Customer / Name / Keyword Search -->
+        <div class="rep-filter-group rep-search-group">
+          <label class="rep-filter-label">🔍 Search Customer / Order:</label>
+          <div class="rep-input-icon-box">
+            <span class="rep-icon">🔍</span>
+            <input type="text" id="rep-search-input" class="rep-text-control" placeholder="Search customer, order #, dish..." oninput="setReportSearch(this.value)">
+            <button class="rep-clear-search-btn" id="rep-clear-search" onclick="clearReportSearch()" title="Clear search" style="display: none;">✕</button>
+          </div>
+        </div>
+
+        <!-- Channel Filter -->
+        <div class="rep-filter-group">
+          <label class="rep-filter-label">🛵 Order Channel:</label>
+          <select id="rep-channel-select" class="rep-select-control" onchange="setReportChannelFilter(this.value)">
+            <option value="all">All Channels</option>
+            <option value="Dine-In">🍽️ Dine-In</option>
+            <option value="Takeaway">📦 Takeaway</option>
+            <option value="Delivery">🛵 Delivery</option>
+          </select>
+        </div>
+
+        <!-- Payment Status Filter -->
+        <div class="rep-filter-group">
+          <label class="rep-filter-label">💳 Payment:</label>
+          <select id="rep-payment-select" class="rep-select-control" onchange="setReportPaymentFilter(this.value)">
+            <option value="all">All Payments</option>
+            <option value="Paid">✅ Paid</option>
+            <option value="Unpaid">⏳ Unpaid</option>
+          </select>
+        </div>
+
+        <!-- Table Filter -->
+        <div class="rep-filter-group">
+          <label class="rep-filter-label">🪑 Table:</label>
+          <select id="rep-table-select" class="rep-select-control" onchange="setReportTableFilter(this.value)">
+            <option value="all">All Tables</option>
+          </select>
+        </div>
+
+        <!-- Filter Reset Action -->
+        <div class="rep-filter-group rep-filter-actions-group">
+          <label class="rep-filter-label" style="visibility: hidden;">Reset</label>
+          <button class="rep-reset-btn" onclick="resetAllReportFilters()" title="Reset all filters to default">
+            ✕ Reset Filters
+          </button>
+        </div>
+      </div>
+
+      <!-- Filter status bar -->
+      <div class="rep-filter-status-bar" id="rep-filter-status-bar">
+        <span id="rep-filter-count-badge" class="rep-count-badge">Showing all records</span>
+        <div id="rep-active-filter-tags" class="rep-active-tags"></div>
+      </div>
+    </div>
+
+    <!-- REPORT SUMMARY KPI CARDS -->
+    <div class="rep-kpi-row">
+      <div class="kpi-card">
+        <div class="kpi-icon" style="color: #059669; background: #ecfdf5;">💰</div>
+        <div class="kpi-content">
+          <span class="kpi-label">Total Revenue</span>
+          <span class="kpi-value" id="rep-kpi-revenue">₹0.00</span>
+        </div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-icon" style="color: #2563eb; background: #eff6ff;">🛍️</div>
+        <div class="kpi-content">
+          <span class="kpi-label">Total Orders</span>
+          <span class="kpi-value" id="rep-kpi-orders">0</span>
+        </div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-icon" style="color: #7c3aed; background: #f5f3ff;">🎯</div>
+        <div class="kpi-content">
+          <span class="kpi-label">Avg Order Value (AOV)</span>
+          <span class="kpi-value" id="rep-kpi-aov">₹0.00</span>
+        </div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-icon" style="color: #ea580c; background: #fff7ed;">🍲</div>
+        <div class="kpi-content">
+          <span class="kpi-label">Dishes / Items Sold</span>
+          <span class="kpi-value" id="rep-kpi-items">0</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- DYNAMIC REPORT DATA TABLE -->
+    <div class="report-table-card">
+      <div class="orders-table-wrapper" id="report-table-container">
+        <div style="text-align: center; padding: 40px; color: var(--text-muted);">
+          ⏳ Loading report records from Zoho...
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script src="shared.js"></script>
+  <script>window.DEFAULT_REPORT_TAB = "tables";</script>
+  <script src="reports.js"></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      setTimeout(() => {
+        if (typeof renderActiveReport === 'function') renderActiveReport();
+      }, 350);
+    });
+  </script>
+</body>
+</html>

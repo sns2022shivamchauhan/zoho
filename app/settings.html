@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Restaurant Profile & Settings Configuration</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="https://js.zohostatic.com/creator/widgets/version/1.0/widgetsdk-min.js"></script>
+</head>
+<body style="background: var(--bg-main); height: 100vh; overflow: hidden; display: flex; flex-direction: column;">
+  <!-- TOP HEADER NAVBAR -->
+  <header class="pos-header">
+    <div class="header-left">
+      <span class="brand-icon">⚙️</span>
+      <div>
+        <h1 class="brand-title">Restaurant Settings</h1>
+        <span class="brand-subtitle">Dynamic Branding, Receipt & Tax Configuration</span>
+      </div>
+    </div>
+
+    <!-- QUICK SHORTCUT LINKS -->
+    <nav class="pos-nav-tabs">
+      <a href="javascript:void(0)" onclick="navigatePosTab('pos')" class="nav-tab">
+        🛒 New Order (POS)
+      </a>
+      <a href="javascript:void(0)" onclick="navigatePosTab('kot')" class="nav-tab">
+        👨‍🍳 Kitchen Display (KOT)
+      </a>
+      <a href="javascript:void(0)" onclick="navigatePosTab('bills')" class="nav-tab">
+        🧾 Active Bills
+      </a>
+    </nav>
+
+    <div class="header-right">
+      <div class="clock-box" id="live-clock">--:--:--</div>
+      <div class="status-indicator">
+        <span class="dot"></span> <span id="sync-status">Connecting to Zoho...</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- SETTINGS LAYOUT (2 COLUMNS: FORM & LIVE RECEIPT PREVIEW) -->
+  <main class="settings-layout">
+    <!-- LEFT: SETTINGS CONFIGURATION FORM -->
+    <div class="settings-form-panel">
+      
+      <!-- TOP BANNER & ACTION BAR -->
+      <div class="settings-intro-box">
+        <div class="intro-text">
+          <div class="intro-icon">⚙️</div>
+          <div>
+            <h3>Restaurant Configuration</h3>
+            <p>Customize identity, print headers, contact info &amp; tax rates</p>
+          </div>
+        </div>
+        <div class="intro-actions">
+          <span class="unsaved-badge" id="unsaved-warning">⚠️ Unsaved Changes</span>
+          <button type="button" class="btn btn-secondary" onclick="loadSettingsIntoForm(true)">
+            <span>🔄 Reload</span>
+          </button>
+          <button type="button" class="btn btn-primary" id="btn-save-top" onclick="saveSettingsFromForm()">
+            <span>💾 Save Settings</span>
+          </button>
+        </div>
+      </div>
+
+      <form id="restaurant-settings-form" onsubmit="event.preventDefault(); saveSettingsFromForm();">
+        <!-- 1. GENERAL BRANDING -->
+        <div class="settings-card">
+          <div class="settings-card-header">
+            <span class="card-icon-bubble blue">🏪</span>
+            <div>
+              <div class="settings-card-title">Basic Identity &amp; Branding</div>
+              <div class="settings-card-desc">Your restaurant name and brand identity across all terminals</div>
+            </div>
+          </div>
+          <div class="settings-grid">
+            <div class="form-group">
+              <label for="set-name">Restaurant Name <span class="req">*</span></label>
+              <div class="input-wrap">
+                <span class="input-prefix">🏢</span>
+                <input type="text" id="set-name" placeholder="e.g. The Royal Spice" required oninput="handleInputChange()">
+              </div>
+            </div>
+            <div class="form-group">
+              <label for="set-tagline">Tagline / Subtitle</label>
+              <div class="input-wrap">
+                <span class="input-prefix">💬</span>
+                <input type="text" id="set-tagline" placeholder="e.g. Smart Restaurant Terminal" oninput="handleInputChange()">
+              </div>
+            </div>
+            <div class="form-group full-width">
+              <label for="set-logo">Logo URL or Emoji Icon</label>
+              <div class="input-wrap">
+                <span class="input-prefix">🖼️</span>
+                <input type="text" id="set-logo" placeholder="e.g. 🍽️ or https://example.com/logo.png" oninput="handleInputChange()">
+              </div>
+              <small class="form-hint">Paste an image URL, base64 data, or an emoji icon (e.g. 🍽️, 🍕, ☕).</small>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. CONTACT & ADDRESS -->
+        <div class="settings-card">
+          <div class="settings-card-header">
+            <span class="card-icon-bubble green">📍</span>
+            <div>
+              <div class="settings-card-title">Contact &amp; Location (Prints on Bill)</div>
+              <div class="settings-card-desc">Contact number and physical location printed on thermal receipt bills</div>
+            </div>
+          </div>
+          <div class="settings-grid">
+            <div class="form-group">
+              <label for="set-phone">Contact Phone / Mobile</label>
+              <div class="input-wrap">
+                <span class="input-prefix">📞</span>
+                <input type="tel" id="set-phone" placeholder="e.g. +91 98765 43210" oninput="handleInputChange()">
+              </div>
+            </div>
+            <div class="form-group">
+              <label for="set-fssai">FSSAI License No.</label>
+              <div class="input-wrap">
+                <span class="input-prefix">📜</span>
+                <input type="text" id="set-fssai" placeholder="e.g. 10020030040050" oninput="handleInputChange()">
+              </div>
+            </div>
+            <div class="form-group full-width">
+              <label for="set-address">Restaurant Address (Full Address on Bill)</label>
+              <textarea id="set-address" rows="2" placeholder="e.g. Shop 12, Ground Floor, Mall Road, City, State" oninput="handleInputChange()"></textarea>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3. TAX & RECEIPT FOOTER -->
+        <div class="settings-card">
+          <div class="settings-card-header">
+            <span class="card-icon-bubble amber">🧾</span>
+            <div>
+              <div class="settings-card-title">Taxes &amp; Bill Customization</div>
+              <div class="settings-card-desc">GSTIN, automated tax calculation rates, and custom footer note</div>
+            </div>
+          </div>
+          <div class="settings-grid">
+            <div class="form-group">
+              <label for="set-gstin">GSTIN Number</label>
+              <div class="input-wrap">
+                <span class="input-prefix">🏛️</span>
+                <input type="text" id="set-gstin" placeholder="e.g. 07AAAAA0000A1Z5" oninput="handleInputChange()">
+              </div>
+            </div>
+            <div class="form-group">
+              <label for="set-currency">Currency Symbol</label>
+              <div class="input-wrap">
+                <span class="input-prefix">💱</span>
+                <input type="text" id="set-currency" value="₹" readonly style="background: #f8fafc; color: #64748b;">
+              </div>
+            </div>
+            <div class="form-group">
+              <label for="set-cgst">CGST Rate (%)</label>
+              <div class="input-wrap">
+                <span class="input-prefix">%</span>
+                <input type="number" step="0.01" id="set-cgst" placeholder="2.5" oninput="handleInputChange()">
+              </div>
+            </div>
+            <div class="form-group">
+              <label for="set-sgst">SGST Rate (%)</label>
+              <div class="input-wrap">
+                <span class="input-prefix">%</span>
+                <input type="number" step="0.01" id="set-sgst" placeholder="2.5" oninput="handleInputChange()">
+              </div>
+            </div>
+            <div class="form-group full-width">
+              <label for="set-footer">Receipt Footer Thank You Message</label>
+              <textarea id="set-footer" rows="2" placeholder="Thank you for dining with us! Please visit again." oninput="handleInputChange()"></textarea>
+            </div>
+          </div>
+        </div>
+
+        <!-- BOTTOM ACTION BUTTONS -->
+        <div class="settings-actions">
+          <button type="submit" class="btn btn-primary btn-lg" id="btn-save-bottom">
+            <span>💾 Save &amp; Apply All Settings</span>
+          </button>
+          <button type="button" class="btn btn-secondary" onclick="loadSettingsIntoForm(true)">
+            <span>🔄 Reload from Zoho</span>
+          </button>
+        </div>
+      </form>
+    </div>
+
+    <!-- RIGHT: LIVE RECEIPT PREVIEW -->
+    <div class="settings-preview-panel">
+      <div class="preview-header">
+        <h4>🖨️ Live Thermal Receipt Preview</h4>
+        <span style="font-size: 11px; color: var(--text-muted);">Real-time 80mm Print Layout</span>
+      </div>
+      <div class="receipt-preview-container">
+        <div class="thermal-bill" id="live-receipt-preview">
+          <!-- Rendered dynamically -->
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script src="shared.js"></script>
+  <script src="settings.js"></script>
+</body>
+</html>

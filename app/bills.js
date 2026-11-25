@@ -3,23 +3,302 @@
  * Grid listing active orders, payment settlement, releasing tables, and printing receipts
  */
 
-async function refreshBills() {
-  if (isZohoReady) {
-    await loadLiveOrders();
+let billsDateRange = 'all';
+let billsCustomStartDate = '';
+let billsCustomEndDate = '';
+let billsSearchQuery = '';
+let billsChannelFilter = 'all';
+let billsPaymentFilter = 'all';
+let billsTableFilter = 'all';
+
+function getFilteredActiveOrders() {
+  if (!ordersData || ordersData.length === 0) {
+    updateBillsFilterStatusBar(0, 0);
+    return [];
+  }
+
+  const now = new Date();
+  const todayStr = now.toDateString();
+  const yesterday = new Date();
+  yesterday.setDate(now.getDate() - 1);
+  const yesterdayStr = yesterday.toDateString();
+
+  let startCustom = null;
+  let endCustom = null;
+  if (billsCustomStartDate) {
+    startCustom = new Date(billsCustomStartDate + 'T00:00:00');
+  }
+  if (billsCustomEndDate) {
+    endCustom = new Date(billsCustomEndDate + 'T23:59:59.999');
+  }
+
+  const filtered = ordersData.filter(o => {
+    // 1. DATE-WISE FILTER
+    const parseFn = (typeof parseOrderDate === 'function') ? parseOrderDate : (ord => new Date());
+    const orderDate = parseFn(o);
+    const timeStr = String(o.time || '').toLowerCase();
+    const isJustNow = timeStr.includes('just now') || timeStr.includes('today');
+
+    if (billsDateRange === 'custom') {
+      if (startCustom && orderDate < startCustom) return false;
+      if (endCustom && orderDate > endCustom) return false;
+    } else if (billsDateRange === 'today') {
+      if (!isJustNow && orderDate.toDateString() !== todayStr) return false;
+    } else if (billsDateRange === 'yesterday') {
+      if (isJustNow || orderDate.toDateString() !== yesterdayStr) return false;
+    } else if (billsDateRange === 'week') {
+      if (!isJustNow) {
+        const diffDays = (now.getTime() - orderDate.getTime()) / (1000 * 3600 * 24);
+        if (diffDays > 7 || diffDays < 0) return false;
+      }
+    } else if (billsDateRange === 'month') {
+      if (!isJustNow) {
+        if (orderDate.getMonth() !== now.getMonth() || orderDate.getFullYear() !== now.getFullYear()) {
+          return false;
+        }
+      }
+    }
+
+    // 2. CHANNEL / ORDER TYPE FILTER
+    if (billsChannelFilter !== 'all') {
+      const type = (o.type || 'Dine-In').trim();
+      const table = (o.table || '').toString().trim();
+      const isTakeaway = type === 'Takeaway' || table === 'Takeaway';
+      const isDelivery = type === 'Delivery' || table === 'Delivery';
+      const isDineIn = !isTakeaway && !isDelivery;
+
+      if (billsChannelFilter === 'Dine-In' && !isDineIn) return false;
+      if (billsChannelFilter === 'Takeaway' && !isTakeaway) return false;
+      if (billsChannelFilter === 'Delivery' && !isDelivery) return false;
+    }
+
+    // 3. PAYMENT STATUS FILTER
+    if (billsPaymentFilter !== 'all') {
+      const isPaid = o.payment === 'Paid';
+      if (billsPaymentFilter === 'Paid' && !isPaid) return false;
+      if (billsPaymentFilter === 'Unpaid' && isPaid) return false;
+    }
+
+    // 4. DINING TABLE FILTER
+    if (billsTableFilter !== 'all') {
+      const oTable = (o.table || '').toString().trim().toLowerCase();
+      if (billsTableFilter.toLowerCase() === 'takeaway') {
+        if (oTable !== 'takeaway' && o.type !== 'Takeaway') return false;
+      } else {
+        if (oTable !== billsTableFilter.trim().toLowerCase()) return false;
+      }
+    }
+
+    // 5. SEARCH (CUSTOMER NAME, ORDER #, TABLE, DISH)
+    if (billsSearchQuery) {
+      const q = billsSearchQuery.toLowerCase();
+      const num = String(o.orderNumber || '').toLowerCase();
+      const cust = String(o.customer || '').toLowerCase();
+      const tbl = String(o.table || '').toLowerCase();
+      const itms = (o.items || []).some(it => String(it.name || '').toLowerCase().includes(q));
+      if (!num.includes(q) && !cust.includes(q) && !tbl.includes(q) && !itms) {
+        return false;
+      }
+    }
+
+    return true;
+  });
+
+  updateBillsFilterStatusBar(filtered.length, ordersData.length);
+  return filtered;
+}
+
+function setBillsDateFilter(range) {
+  billsDateRange = range;
+  billsCustomStartDate = '';
+  billsCustomEndDate = '';
+  const fromEl = document.getElementById('bills-from-date');
+  const toEl = document.getElementById('bills-to-date');
+  if (fromEl) fromEl.value = '';
+  if (toEl) toEl.value = '';
+
+  ['today', 'yesterday', 'week', 'month', 'all'].forEach(r => {
+    const el = document.getElementById(`bills-filter-${r}`);
+    if (el) {
+      if (r === range) el.classList.add('active');
+      else el.classList.remove('active');
+    }
+  });
+  renderActiveOrders();
+}
+
+function setBillsCustomDate() {
+  const fromEl = document.getElementById('bills-from-date');
+  const toEl = document.getElementById('bills-to-date');
+  billsCustomStartDate = fromEl ? fromEl.value : '';
+  billsCustomEndDate = toEl ? toEl.value : '';
+
+  if (billsCustomStartDate || billsCustomEndDate) {
+    billsDateRange = 'custom';
+    ['today', 'yesterday', 'week', 'month', 'all'].forEach(r => {
+      const el = document.getElementById(`bills-filter-${r}`);
+      if (el) el.classList.remove('active');
+    });
   }
   renderActiveOrders();
 }
 
+function setBillsSearch(val) {
+  billsSearchQuery = String(val || '').trim();
+  const clearBtn = document.getElementById('bills-clear-search');
+  if (clearBtn) {
+    clearBtn.style.display = billsSearchQuery ? 'inline-block' : 'none';
+  }
+  renderActiveOrders();
+}
+
+function clearBillsSearch() {
+  const input = document.getElementById('bills-search-input');
+  if (input) input.value = '';
+  setBillsSearch('');
+}
+
+function setBillsChannelFilter(val) {
+  billsChannelFilter = val || 'all';
+  renderActiveOrders();
+}
+
+function setBillsPaymentFilter(val) {
+  billsPaymentFilter = val || 'all';
+  renderActiveOrders();
+}
+
+function setBillsTableFilter(val) {
+  billsTableFilter = val || 'all';
+  renderActiveOrders();
+}
+
+function resetAllBillsFilters() {
+  billsDateRange = 'all';
+  billsCustomStartDate = '';
+  billsCustomEndDate = '';
+  billsSearchQuery = '';
+  billsChannelFilter = 'all';
+  billsPaymentFilter = 'all';
+  billsTableFilter = 'all';
+
+  const fromEl = document.getElementById('bills-from-date');
+  const toEl = document.getElementById('bills-to-date');
+  const searchInput = document.getElementById('bills-search-input');
+  const channelSel = document.getElementById('bills-channel-select');
+  const paymentSel = document.getElementById('bills-payment-select');
+  const tableSel = document.getElementById('bills-table-select');
+  const clearBtn = document.getElementById('bills-clear-search');
+
+  if (fromEl) fromEl.value = '';
+  if (toEl) toEl.value = '';
+  if (searchInput) searchInput.value = '';
+  if (clearBtn) clearBtn.style.display = 'none';
+  if (channelSel) channelSel.value = 'all';
+  if (paymentSel) paymentSel.value = 'all';
+  if (tableSel) tableSel.value = 'all';
+
+  ['today', 'yesterday', 'week', 'month', 'all'].forEach(r => {
+    const el = document.getElementById(`bills-filter-${r}`);
+    if (el) {
+      if (r === 'all') el.classList.add('active');
+      else el.classList.remove('active');
+    }
+  });
+
+  renderActiveOrders();
+}
+
+function updateBillsFilterStatusBar(filteredCount, totalCount) {
+  const countBadge = document.getElementById('bills-filter-count-badge');
+  const tagsContainer = document.getElementById('bills-active-filter-tags');
+  if (!countBadge) return;
+
+  const isFiltered = (filteredCount !== totalCount) || (billsDateRange !== 'all') || billsSearchQuery || (billsChannelFilter !== 'all') || (billsPaymentFilter !== 'all') || (billsTableFilter !== 'all');
+
+  if (isFiltered) {
+    countBadge.innerHTML = `Showing <strong>${filteredCount}</strong> of <strong>${totalCount}</strong> Orders (Filtered)`;
+    countBadge.style.background = '#e0f2fe';
+    countBadge.style.color = '#0369a1';
+    countBadge.style.borderColor = '#bae6fd';
+  } else {
+    countBadge.innerHTML = `Showing all <strong>${totalCount}</strong> Orders`;
+    countBadge.style.background = '#f1f5f9';
+    countBadge.style.color = '#475569';
+    countBadge.style.borderColor = '#e2e8f0';
+  }
+
+  if (tagsContainer) {
+    let tags = [];
+    if (billsDateRange === 'custom') {
+      tags.push(`📅 ${billsCustomStartDate || 'Start'} to ${billsCustomEndDate || 'End'}`);
+    } else if (billsDateRange !== 'all') {
+      tags.push(`📅 ${billsDateRange.toUpperCase()}`);
+    }
+    if (billsSearchQuery) tags.push(`🔍 "${billsSearchQuery}"`);
+    if (billsChannelFilter !== 'all') tags.push(`🛵 ${billsChannelFilter}`);
+    if (billsPaymentFilter !== 'all') tags.push(`💳 ${billsPaymentFilter}`);
+    if (billsTableFilter !== 'all') tags.push(`🪑 ${billsTableFilter}`);
+
+    if (tags.length > 0) {
+      tagsContainer.innerHTML = tags.map(t => `<span class="rep-active-tag">${t}</span>`).join('');
+    } else {
+      tagsContainer.innerHTML = '';
+    }
+  }
+}
+
+function populateBillsFilterDropdowns() {
+  const tableSel = document.getElementById('bills-table-select');
+  if (!tableSel) return;
+
+  const currentVal = tableSel.value || 'all';
+
+  let html = '<option value="all">All Dining Tables</option>';
+  html += '<option value="Takeaway">📦 Takeaway Orders</option>';
+
+  const uniqueTables = new Set();
+  if (typeof tablesData !== 'undefined' && Array.isArray(tablesData)) {
+    tablesData.forEach(t => { if (t.name) uniqueTables.add(t.name); });
+  }
+  if (Array.isArray(ordersData)) {
+    ordersData.forEach(o => {
+      const tbl = (o.table || '').toString().trim();
+      if (tbl && tbl !== 'Takeaway' && tbl !== 'Delivery' && tbl !== 'None') {
+        uniqueTables.add(tbl);
+      }
+    });
+  }
+
+  Array.from(uniqueTables).sort().forEach(tblName => {
+    html += `<option value="${tblName}">🪑 Table ${tblName.replace(/^Table\s*/i, '')}</option>`;
+  });
+
+  tableSel.innerHTML = html;
+  tableSel.value = currentVal;
+}
+
+async function refreshBills() {
+  if (isZohoReady) {
+    await loadLiveOrders();
+  }
+  populateBillsFilterDropdowns();
+  renderActiveOrders();
+}
+
 function renderActiveOrders() {
+  populateBillsFilterDropdowns();
   const tbody = document.getElementById('orders-table-body') || document.getElementById('active-orders-body');
   if (!tbody) return;
 
-  if (ordersData.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="10" style="text-align: center; color: var(--text-muted); padding: 30px;">No active orders found.</td></tr>`;
+  const displayOrders = getFilteredActiveOrders();
+
+  if (displayOrders.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="10" style="text-align: center; color: var(--text-muted); padding: 30px;">No matching orders found.</td></tr>`;
     return;
   }
 
-  tbody.innerHTML = ordersData.map(o => {
+  tbody.innerHTML = displayOrders.map(o => {
     const isPaid = o.payment === 'Paid';
     let statusClass = 'new';
     if (o.status === 'Cooking in Kitchen') statusClass = 'cooking';
@@ -58,6 +337,7 @@ function renderActiveOrders() {
         <td><span class="status-pill status-${isPaid ? 'paid' : 'unpaid'}">${o.payment}</span></td>
         <td>
           ${!isPaid ? `
+            <button class="table-action-btn edit" style="background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; font-weight: 600;" onclick="editOrderInPOS('${o.id}')">✏️ Add Items</button>
             <button class="table-action-btn pay" onclick="payAndCompleteOrder('${o.id}')">💵 Pay Bill</button>
           ` : `
             <span style="color: var(--success); font-size: 11px; font-weight: 700;">Paid</span>
@@ -167,10 +447,37 @@ function openReceipt(orderId) {
   const isTakeaway = o.type === 'Takeaway' || o.table === 'Takeaway';
   const isDelivery = o.type === 'Delivery' || o.table === 'Delivery';
 
+  const restName = (typeof restaurantSettings !== 'undefined' && restaurantSettings.name) ? restaurantSettings.name : 'Khana Khajana';
+  const restTag = (typeof restaurantSettings !== 'undefined' && restaurantSettings.tagline) ? restaurantSettings.tagline : 'Smart Restaurant Terminal';
+  const restPhone = (typeof restaurantSettings !== 'undefined' && restaurantSettings.phone) ? restaurantSettings.phone : '';
+  const restAddr = (typeof restaurantSettings !== 'undefined' && restaurantSettings.address) ? restaurantSettings.address : '';
+  const restGst = (typeof restaurantSettings !== 'undefined' && restaurantSettings.gstin) ? restaurantSettings.gstin : '';
+  const restFssai = (typeof restaurantSettings !== 'undefined' && restaurantSettings.fssai) ? restaurantSettings.fssai : '';
+  const restLogo = (typeof restaurantSettings !== 'undefined' && restaurantSettings.logo) ? restaurantSettings.logo : '';
+  const restFooter = (typeof restaurantSettings !== 'undefined' && restaurantSettings.footerMessage) ? restaurantSettings.footerMessage : '';
+
+  const logoHtml = restLogo && (restLogo.startsWith('http') || restLogo.startsWith('data:') || restLogo.startsWith('/'))
+    ? `<div style="text-align: center; margin-bottom: 6px;"><img src="${restLogo}" alt="Logo" style="max-height: 48px; max-width: 140px; object-fit: contain;"></div>`
+    : '';
+
+  const addrHtml = restAddr ? `<div style="font-size: 11px; text-align: center; color: #444; margin-bottom: 2px;">${restAddr}</div>` : '';
+  const phoneHtml = restPhone ? `<div style="font-size: 11px; text-align: center; color: #444; margin-bottom: 2px;">📞 Ph: ${restPhone}</div>` : '';
+  const gstHtml = restGst ? `<div style="font-size: 11px; text-align: center; font-weight: 700; color: #111; margin-bottom: 2px;">GSTIN: ${restGst}</div>` : '';
+  const fssaiHtml = restFssai ? `<div style="font-size: 10px; text-align: center; color: #666; margin-bottom: 4px;">FSSAI Lic: ${restFssai}</div>` : '';
+
+  const footerText = restFooter || (isTakeaway 
+    ? 'Thank you for your Takeaway order!<br>Enjoy your food & please visit again.' 
+    : 'Thank you for dining with us!<br>Please visit again.');
+
   content.innerHTML = `
     <div class="thermal-bill">
-      <div class="bill-title">Khana Khajana</div>
-      <div class="bill-subtitle">Smart Restaurant Terminal</div>
+      ${logoHtml}
+      <div class="bill-title">${restName}</div>
+      <div class="bill-subtitle">${restTag}</div>
+      ${addrHtml}
+      ${phoneHtml}
+      ${gstHtml}
+      ${fssaiHtml}
       <div class="bill-line"></div>
       <div class="bill-row">
         <span><strong>Order:</strong> #${o.orderNumber}</span>
@@ -211,8 +518,8 @@ function openReceipt(orderId) {
         <span>&#8377;${grandTotal.toFixed(2)}</span>
       </div>
       <div class="bill-line"></div>
-      <div style="text-align: center; font-size: 11px; margin-top: 10px; color: #444;">
-        ${isTakeaway ? 'Thank you for your Takeaway order!<br>Enjoy your food & please visit again.' : 'Thank you for dining with us!<br>Please visit again.'}
+      <div style="text-align: center; font-size: 11px; margin-top: 10px; color: #444; line-height: 1.4;">
+        ${footerText}
       </div>
     </div>
   `;
@@ -249,12 +556,13 @@ function printReceipt() {
   }
 
   const doc = printFrame.contentWindow.document;
+  const pRestName = (typeof restaurantSettings !== 'undefined' && restaurantSettings.name) ? restaurantSettings.name : 'Khana Khajana';
   doc.open();
   doc.write(`
     <!DOCTYPE html>
     <html>
       <head>
-        <title>Invoice Receipt - Khana Khajana</title>
+        <title>Invoice Receipt - ${pRestName}</title>
         <style>
           @page {
             size: 80mm auto;
@@ -320,3 +628,18 @@ function printReceipt() {
     }
   }, 250);
 }
+
+function editOrderInPOS(orderId) {
+  const o = ordersData.find(item => String(item.id) === String(orderId) || String(item.orderNumber) === String(orderId));
+  if (!o) {
+    alert('Order details not found.');
+    return;
+  }
+  if (typeof switchView === 'function') {
+    switchView('pos');
+  }
+  if (typeof openOrderForEditing === 'function') {
+    openOrderForEditing(o);
+  }
+}
+window.editOrderInPOS = editOrderInPOS;

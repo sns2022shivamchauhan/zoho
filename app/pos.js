@@ -9,10 +9,70 @@ let currentCategory = 'All';
 let cart = []; // Holds items for a new order, or pending repeat/add-on items for an occupied table
 let currentViewingOrder = null;
 
-// Tables
+// Tables & Active Takeaways Renderer
 function renderTables() {
   const container = document.getElementById('tables-container');
   if (!container) return;
+
+  const barTitle = document.querySelector('.bar-title');
+  const legend = document.querySelector('.tables-bar .legend');
+
+  // Handle Takeaway Order Mode: Show New Takeaway button + running active takeaways
+  if (currentOrderType === 'Takeaway') {
+    if (barTitle) barTitle.innerHTML = '📦 Takeaway Orders:';
+    if (legend) legend.innerHTML = '<span style="font-size: 11px; color: #ea580c; font-weight: 600;">Click any order to Add Items or Pay</span>';
+
+    container.innerHTML = '';
+
+    // 1. Button for starting a fresh new takeaway order
+    const isNewActive = !currentViewingOrder;
+    const newBtn = document.createElement('div');
+    newBtn.className = `table-pill ${isNewActive ? 'selected' : ''}`;
+    newBtn.style.cssText = 'background: #eff6ff; border: 1.5px dashed #3b82f6; color: #1d4ed8; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 14px; min-width: 130px;';
+    newBtn.innerHTML = `<span>➕ New Takeaway</span>`;
+    newBtn.onclick = () => {
+      resetToNewOrderMode();
+      renderTables();
+    };
+    container.appendChild(newBtn);
+
+    // 2. Find all active (unpaid) Takeaway orders
+    const activeTakeaways = ordersData.filter(o => 
+      (o.type === 'Takeaway' || o.table === 'Takeaway') && 
+      o.payment !== 'Paid' && 
+      o.status !== 'Completed'
+    );
+
+    if (activeTakeaways.length === 0) {
+      const emptyMsg = document.createElement('div');
+      emptyMsg.style.cssText = 'padding: 8px 12px; color: var(--text-muted); font-size: 12px; display: flex; align-items: center;';
+      emptyMsg.textContent = 'No running takeaway orders. Click "+ New Takeaway" to punch order.';
+      container.appendChild(emptyMsg);
+    } else {
+      activeTakeaways.forEach(o => {
+        const isSelected = currentViewingOrder && String(currentViewingOrder.id) === String(o.id);
+        const total = typeof calculateOrderTotal === 'function' ? calculateOrderTotal(o) : (o.total || 0);
+        const pill = document.createElement('div');
+        pill.className = `table-pill occupied ${isSelected ? 'selected' : ''}`;
+        pill.style.cssText = `cursor: pointer; padding: 6px 14px; border-radius: 8px; border: 1.5px solid ${isSelected ? '#ea580c' : '#fed7aa'}; background: ${isSelected ? '#fff7ed' : '#ffffff'}; min-width: 140px;`;
+        pill.onclick = () => selectActiveTakeawayOrder(o);
+        pill.innerHTML = `
+          <div style="font-weight: 700; color: #9a3412; font-size: 13px;">📦 Order #${o.orderNumber}</div>
+          <div style="font-size: 11px; color: #64748b; margin-top: 2px;">${o.customer || 'Guest'} • ₹${total.toFixed(0)}</div>
+        `;
+        container.appendChild(pill);
+      });
+    }
+    return;
+  }
+
+  // Dine-In Mode: standard table pills
+  if (barTitle) barTitle.innerHTML = '📍 Select Dining Table:';
+  if (legend) legend.innerHTML = `
+    <span class="legend-item"><span class="indicator-dot available"></span> Available</span>
+    <span class="legend-item"><span class="indicator-dot occupied"></span> Occupied</span>
+  `;
+
   container.innerHTML = '';
 
   if (tablesData.length === 0) {
@@ -32,6 +92,45 @@ function renderTables() {
     container.appendChild(pill);
   });
 }
+
+function selectActiveTakeawayOrder(order) {
+  selectedTable = null;
+  currentViewingOrder = order;
+  cart = []; // Reset any pending add-ons
+
+  const typeLabel = document.getElementById('selected-type-label');
+  if (typeLabel) typeLabel.textContent = 'Takeaway';
+
+  const tableLabel = document.getElementById('selected-table-label');
+  if (tableLabel) tableLabel.textContent = `Takeaway #${order.orderNumber}`;
+
+  renderRunningTableOrder();
+  renderTables();
+}
+
+function openOrderForEditing(order) {
+  if (!order) return;
+  const isTakeaway = order.type === 'Takeaway' || order.table === 'Takeaway';
+  
+  if (isTakeaway) {
+    setOrderType('Takeaway');
+    selectActiveTakeawayOrder(order);
+  } else {
+    setOrderType('Dine-In');
+    const tbl = tablesData.find(t => String(t.name).trim() === String(order.table).trim());
+    if (tbl) {
+      selectDiningTable(tbl);
+    } else {
+      selectedTable = null;
+      currentViewingOrder = order;
+      cart = [];
+      renderRunningTableOrder();
+      renderTables();
+    }
+  }
+}
+window.openOrderForEditing = openOrderForEditing;
+window.selectActiveTakeawayOrder = selectActiveTakeawayOrder;
 
 function selectDiningTable(table) {
   selectedTable = table;
@@ -82,26 +181,31 @@ function restorePunchOrderButton() {
   }
 }
 
-// Render active running order for an occupied table (with Add-ons support)
+// Render active running order for an occupied table or active takeaway (with Add-ons support)
 function renderRunningTableOrder() {
   if (!currentViewingOrder) return;
   const activeOrder = currentViewingOrder;
+  const isTakeaway = activeOrder.type === 'Takeaway' || activeOrder.table === 'Takeaway';
   
   // Set title
   const titleEl = document.querySelector('.cart-title');
   if (titleEl) {
-    titleEl.innerHTML = `Table ${activeOrder.table} <span style="font-size: 11px; font-weight: 700; color: #dc2626; background: #fee2e2; padding: 2px 8px; border-radius: 12px; margin-left: 6px;">● OCCUPIED</span>`;
+    if (isTakeaway) {
+      titleEl.innerHTML = `Takeaway #${activeOrder.orderNumber} <span style="font-size: 11px; font-weight: 700; color: #ea580c; background: #ffedd5; padding: 2px 8px; border-radius: 12px; margin-left: 6px;">● ACTIVE TAKEAWAY</span>`;
+    } else {
+      titleEl.innerHTML = `Table ${activeOrder.table} <span style="font-size: 11px; font-weight: 700; color: #dc2626; background: #fee2e2; padding: 2px 8px; border-radius: 12px; margin-left: 6px;">● OCCUPIED</span>`;
+    }
   }
 
   // Pre-fill customer details as read-only
   const nameInput = document.getElementById('cust-name');
   const phoneInput = document.getElementById('cust-phone');
   if (nameInput) {
-    nameInput.value = `${activeOrder.customer} (Order #${activeOrder.orderNumber})`;
+    nameInput.value = `${activeOrder.customer || 'Walk-in Guest'} (Order #${activeOrder.orderNumber})`;
     nameInput.disabled = true;
   }
   if (phoneInput) {
-    phoneInput.value = `Time: ${activeOrder.time}`;
+    phoneInput.value = activeOrder.phone ? activeOrder.phone : `Time: ${activeOrder.time}`;
     phoneInput.disabled = true;
   }
 
@@ -115,7 +219,7 @@ function renderRunningTableOrder() {
   banner.style.cssText = 'background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; font-size: 12px; display: flex; justify-content: space-between; align-items: center;';
   banner.innerHTML = `
     <div>
-      <strong style="color: #1e40af; font-size: 13px;">Active Order #${activeOrder.orderNumber}</strong><br>
+      <strong style="color: #1e40af; font-size: 13px;">${isTakeaway ? 'Takeaway' : 'Table ' + activeOrder.table} • Order #${activeOrder.orderNumber}</strong><br>
       <span style="color: #64748b; font-size: 11px;">Kitchen Stage: <strong>${activeOrder.status}</strong></span>
     </div>
     <span class="status-pill status-${activeOrder.status === 'New Order' ? 'new' : (activeOrder.status === 'Cooking in Kitchen' ? 'cooking' : 'served')}">${activeOrder.status}</span>
@@ -182,7 +286,9 @@ function renderRunningTableOrder() {
   } else {
     const tip = document.createElement('div');
     tip.style.cssText = 'font-size: 11px; color: var(--text-muted); text-align: center; padding: 8px 0; border-top: 1px dashed var(--border-color); margin-top: 8px;';
-    tip.innerHTML = '👉 <em>Click any dish from menu to repeat or add more items to Table ' + activeOrder.table + '</em>';
+    tip.innerHTML = isTakeaway
+      ? '👉 <em>Click any dish from menu to add more items to Takeaway #' + activeOrder.orderNumber + '</em>'
+      : '👉 <em>Click any dish from menu to repeat or add more items to Table ' + activeOrder.table + '</em>';
     container.appendChild(tip);
   }
 
@@ -209,14 +315,14 @@ function renderRunningTableOrder() {
   const cartActions = document.querySelector('.cart-actions');
   if (cartActions) {
     if (cart.length > 0) {
-      // User added new dishes to this table: show "Send Add-on to Kitchen (KOT)" button
+      // User added new dishes: show "Send Add-on to Kitchen (KOT)" button
       cartActions.innerHTML = `
         <div style="display: flex; gap: 8px; flex-direction: column;">
           <button class="btn" id="btn-send-addon" style="background: #2563eb; color: #ffffff; font-weight: 700; height: 44px; border-radius: 8px; font-size: 14px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px; box-shadow: var(--shadow-sm);" onclick="submitAddonToKOT()">
             ⚡ Send Add-on to Kitchen (New Orders)
           </button>
           <button class="btn" style="background: #059669; color: #ffffff; font-weight: 600; height: 38px; border-radius: 8px; font-size: 13px; cursor: pointer;" onclick="payBillFromTable('${activeOrder.id}')">
-            💵 Pay Full Bill & Free Table
+            💵 Pay Full Bill & Complete ${isTakeaway ? 'Takeaway' : 'Order'}
           </button>
         </div>
       `;
@@ -225,7 +331,7 @@ function renderRunningTableOrder() {
       cartActions.innerHTML = `
         <div style="display: flex; gap: 8px; flex-direction: column;">
           <button class="btn" style="background: #059669; color: #ffffff; font-weight: 700; height: 44px; border-radius: 8px; font-size: 14px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px; box-shadow: var(--shadow-sm);" onclick="payBillFromTable('${activeOrder.id}')">
-            💵 Pay Bill & Free Table
+            💵 Pay Bill & Complete ${isTakeaway ? 'Takeaway' : 'Order'}
           </button>
           <button class="btn" style="background: #ffffff; color: var(--text-main); border: 1px solid var(--border-color); font-weight: 600; height: 38px; border-radius: 8px; font-size: 13px; cursor: pointer;" onclick="openReceipt('${activeOrder.id}')">
             🖨️ Print Running Bill
@@ -279,10 +385,15 @@ async function submitAddonToKOT() {
 
   const nowTime = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
 
+  const isTakeaway = currentViewingOrder.type === 'Takeaway' || currentViewingOrder.table === 'Takeaway';
+  const orderLabel = isTakeaway 
+    ? `Takeaway #${currentViewingOrder.orderNumber}` 
+    : `Table ${currentViewingOrder.table}`;
+
   // SMART KOT DISPATCH:
-  // Check if this table ALREADY has an order waiting in "New Orders" (Chef has NOT started cooking yet)
+  // Check if this table/order ALREADY has an order waiting in "New Orders" (Chef has NOT started cooking yet)
   const pendingNewTicket = kotTickets.find(t => 
-    (String(t.orderId) === String(currentViewingOrder.id) || t.table.toString().trim() === currentViewingOrder.table.toString().trim()) && 
+    (String(t.orderId) === String(currentViewingOrder.id) || (!isTakeaway && t.table.toString().trim() === currentViewingOrder.table.toString().trim())) && 
     t.status === 'New Order'
   );
 
@@ -305,7 +416,7 @@ async function submitAddonToKOT() {
     });
     pendingNewTicket.time = nowTime;
     saveKOTTickets();
-    alert(`✅ Order for Table ${currentViewingOrder.table} updated in Kitchen (New Orders)!`);
+    alert(`✅ Order for ${orderLabel} updated in Kitchen (New Orders)!`);
   } else {
     // SCENARIO 2: Order is ALREADY in "Cooking in Kitchen" or has been "Served"
     // Chef is already cooking or has served! Create a dedicated REPEAT / ADD-ON card in "New Orders"!
@@ -313,7 +424,7 @@ async function submitAddonToKOT() {
       id: 'kot_' + currentViewingOrder.id + '_' + Date.now(),
       orderId: currentViewingOrder.id,
       orderNumber: currentViewingOrder.orderNumber,
-      table: currentViewingOrder.table,
+      table: currentViewingOrder.table || (isTakeaway ? 'Takeaway' : 'Table 1'),
       customer: currentViewingOrder.customer,
       time: nowTime,
       isAddon: true, // Display ⚡ REPEAT / ADD-ON badge
@@ -322,7 +433,7 @@ async function submitAddonToKOT() {
     };
     kotTickets.push(newTicket);
     saveKOTTickets();
-    alert(`✅ Repeat / Add-on sent to Kitchen as a new preparation ticket!`);
+    alert(`✅ Add-on items for ${orderLabel} sent to Kitchen as a new preparation ticket!`);
   }
 
   // 5. Update Master Bill Total
@@ -366,12 +477,16 @@ function setOrderType(type) {
     selectedTable = null;
     const tableLabel = document.getElementById('selected-table-label');
     if (tableLabel) tableLabel.textContent = type;
-    resetToNewOrderMode();
+    if (!currentViewingOrder || (currentViewingOrder.type !== type && currentViewingOrder.table !== type)) {
+      resetToNewOrderMode();
+    }
   } else {
     const tableLabel = document.getElementById('selected-table-label');
     if (tableLabel) tableLabel.textContent = selectedTable ? selectedTable.name : 'None';
+    if (currentViewingOrder && (currentViewingOrder.type === 'Takeaway' || currentViewingOrder.table === 'Takeaway')) {
+      resetToNewOrderMode();
+    }
   }
-
   renderTables();
 }
 

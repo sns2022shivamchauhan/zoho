@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Khana Khajana - Restaurant Executive Dashboard</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="https://js.zohostatic.com/creator/widgets/version/1.0/widgetsdk-min.js"></script>
+</head>
+<body style="background: var(--bg-main); min-height: 100vh; height: 100vh; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column;">
+  <!-- TOP HEADER NAVBAR -->
+  <header class="pos-header">
+    <div class="header-left">
+      <span class="brand-icon">📊</span>
+      <div>
+        <h1 class="brand-title">Restaurant Dashboard</h1>
+        <span class="brand-subtitle">Executive Restaurant Analytics & Live Operations</span>
+      </div>
+    </div>
+
+    <!-- QUICK SHORTCUT LINKS -->
+    <nav class="pos-nav-tabs">
+      <a href="javascript:void(0)" onclick="navigatePosTab('pos')" class="nav-tab">
+        🛒 New Order (POS)
+      </a>
+      <a href="javascript:void(0)" onclick="navigatePosTab('kot')" class="nav-tab">
+        👨‍🍳 Kitchen Display (KOT)
+      </a>
+      <a href="javascript:void(0)" onclick="navigatePosTab('bills')" class="nav-tab">
+        🧾 Active Bills
+      </a>
+    </nav>
+
+    <div class="header-right">
+      <div class="clock-box" id="live-clock">--:--:--</div>
+      <div class="status-indicator">
+        <span class="dot"></span> <span id="sync-status">Connecting to Zoho...</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- DASHBOARD MAIN LAYOUT -->
+  <main class="dashboard-layout" id="view-dashboard" style="display: flex !important;">
+    <!-- DASHBOARD HEADER -->
+    <div class="dash-top-bar">
+      <div class="dash-welcome">
+        <h2>📊 Restaurant Operations Dashboard</h2>
+        <p>Real-time revenue, live dining table occupancy, kitchen queue & sales performance</p>
+      </div>
+      <div class="dash-controls">
+        <div class="dash-time-filters">
+          <button class="dash-pill-btn active" id="dash-filter-today" onclick="setDashboardTimeFilter('today')">Today</button>
+          <button class="dash-pill-btn" id="dash-filter-week" onclick="setDashboardTimeFilter('week')">This Week</button>
+          <button class="dash-pill-btn" id="dash-filter-all" onclick="setDashboardTimeFilter('all')">All Time</button>
+        </div>
+        <button class="btn btn-refresh" id="dash-refresh-btn" onclick="refreshDashboard()">🔄 Refresh Stats</button>
+      </div>
+    </div>
+
+    <!-- KPI METRIC CARDS -->
+    <div class="dash-kpi-grid">
+      <!-- 1. Total Revenue -->
+      <div class="dash-kpi-card kpi-revenue">
+        <div class="dash-kpi-header">
+          <span class="dash-kpi-label">Today's Revenue</span>
+          <div class="dash-kpi-icon-box">💰</div>
+        </div>
+        <div class="dash-kpi-val" id="dash-stat-revenue">₹0.00</div>
+        <div class="dash-kpi-sub" id="dash-stat-pending-revenue">₹0.00 pending collection</div>
+      </div>
+
+      <!-- 2. Total Orders -->
+      <div class="dash-kpi-card kpi-orders">
+        <div class="dash-kpi-header">
+          <span class="dash-kpi-label">Total Orders Placed</span>
+          <div class="dash-kpi-icon-box">🛍️</div>
+        </div>
+        <div class="dash-kpi-val" id="dash-stat-orders">0</div>
+        <div class="dash-kpi-sub" id="dash-stat-orders-sub">0 Dine-In • 0 Takeaway • 0 Delivery</div>
+      </div>
+
+      <!-- 3. Table Occupancy -->
+      <div class="dash-kpi-card kpi-occupancy">
+        <div class="dash-kpi-header">
+          <span class="dash-kpi-label">Table Occupancy</span>
+          <div class="dash-kpi-icon-box">🪑</div>
+        </div>
+        <div class="dash-kpi-val" id="dash-stat-occupancy">0 / 0 Tables (0%)</div>
+        <div class="dash-progress-track">
+          <div class="dash-progress-bar" id="dash-stat-occupancy-bar" style="width: 0%;"></div>
+        </div>
+        <div class="dash-kpi-sub" id="dash-stat-occupancy-sub">0 Available • 0 Occupied</div>
+      </div>
+
+      <!-- 4. Kitchen Queue -->
+      <div class="dash-kpi-card kpi-kitchen">
+        <div class="dash-kpi-header">
+          <span class="dash-kpi-label">Active Kitchen Tickets</span>
+          <div class="dash-kpi-icon-box">👨‍🍳</div>
+        </div>
+        <div class="dash-kpi-val" id="dash-stat-kitchen">0 Live Tickets</div>
+        <div class="dash-kpi-sub" id="dash-stat-kitchen-sub">0 New • 0 Cooking • 0 Ready</div>
+      </div>
+
+      <!-- 5. Average Order Value -->
+      <div class="dash-kpi-card kpi-aov">
+        <div class="dash-kpi-header">
+          <span class="dash-kpi-label">Avg Order Value (AOV)</span>
+          <div class="dash-kpi-icon-box">🎯</div>
+        </div>
+        <div class="dash-kpi-val" id="dash-stat-aov">₹0.00</div>
+        <div class="dash-kpi-sub">Average spend per customer</div>
+      </div>
+
+      <!-- 6. Unsettled Bills -->
+      <div class="dash-kpi-card kpi-unpaid">
+        <div class="dash-kpi-header">
+          <span class="dash-kpi-label">Pending Collection</span>
+          <div class="dash-kpi-icon-box">⏳</div>
+        </div>
+        <div class="dash-kpi-val" id="dash-stat-unsettled-count">0 Unsettled Bills</div>
+        <div class="dash-kpi-sub">Active tables awaiting payment</div>
+      </div>
+    </div>
+
+    <!-- ANALYTICS ROW: CHANNELS, PAYMENT SPLIT & PEAK HOURS & TOP DISHES -->
+    <div class="dash-analytics-row">
+      <!-- LEFT: CHANNELS & PAYMENT BREAKDOWN -->
+      <div class="dash-card">
+        <div class="dash-card-header">
+          <h3>📈 Sales Channels & Peak Hours</h3>
+        </div>
+        <div class="dash-card-body">
+          <!-- Channel Multi-segment Bar -->
+          <div class="dash-channel-section">
+            <div class="dash-channel-label-row">
+              <span>Order Channels Split</span>
+            </div>
+            <div class="dash-channel-stacked-bar">
+              <div class="dash-channel-seg dinein" id="dash-bar-dinein" style="width: 0%;"></div>
+              <div class="dash-channel-seg takeaway" id="dash-bar-takeaway" style="width: 0%;"></div>
+              <div class="dash-channel-seg delivery" id="dash-bar-delivery" style="width: 0%;"></div>
+            </div>
+            <div class="dash-channel-legend">
+              <div class="dash-legend-item">
+                <span class="dot dinein"></span> Dine-In: <span id="dash-txt-dinein">0 (0%)</span>
+              </div>
+              <div class="dash-legend-item">
+                <span class="dot takeaway"></span> Takeaway: <span id="dash-txt-takeaway">0 (0%)</span>
+              </div>
+              <div class="dash-legend-item">
+                <span class="dot delivery"></span> Delivery: <span id="dash-txt-delivery">0 (0%)</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Payment Split Bar -->
+          <div class="dash-pay-section">
+            <div class="dash-channel-label-row">
+              <span>Payment Settlement Ratio</span>
+            </div>
+            <div class="dash-channel-stacked-bar">
+              <div class="dash-channel-seg paid" id="dash-pay-bar-paid" style="width: 100%;"></div>
+              <div class="dash-channel-seg pending" id="dash-pay-bar-pending" style="width: 0%;"></div>
+            </div>
+            <div class="dash-channel-legend">
+              <div class="dash-legend-item">
+                <span class="dot paid"></span> Settled: <span id="dash-pay-txt-paid">₹0.00</span>
+              </div>
+              <div class="dash-legend-item">
+                <span class="dot pending"></span> Pending: <span id="dash-pay-txt-pending">₹0.00</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Peak Hours Hourly Bar Chart -->
+          <div class="dash-hourly-section">
+            <div class="dash-channel-label-row">
+              <span>Peak Dining Hours (Meal Slots)</span>
+            </div>
+            <div class="dash-hourly-chart" id="dash-hourly-chart">
+              <!-- Rendered dynamically -->
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- RIGHT: TOP 5 BEST SELLING DISHES -->
+      <div class="dash-card">
+        <div class="dash-card-header">
+          <h3>🔥 Top 5 Best Selling Dishes</h3>
+          <span style="font-size: 11px; color: var(--text-muted);">By quantity ordered</span>
+        </div>
+        <div class="dash-card-body">
+          <div class="top-dishes-list" id="dash-top-dishes-list">
+            <!-- Rendered dynamically -->
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- SECTION: LIVE DINING TABLES FLOOR MAP -->
+    <div class="dash-card">
+      <div class="dash-card-header">
+        <div>
+          <h3>🪑 Live Dining Floor & Table Status</h3>
+          <span style="font-size: 12px; color: var(--text-muted);">Real-time table occupancy, active running bills, and 1-click order punch</span>
+        </div>
+        <div class="dash-tables-legend">
+          <span class="legend-badge available">🟢 Available</span>
+          <span class="legend-badge occupied">🔴 Occupied</span>
+        </div>
+      </div>
+      <div class="dash-card-body">
+        <div class="dash-tables-grid" id="dash-tables-grid">
+          <!-- Dynamic Table Cards -->
+        </div>
+      </div>
+    </div>
+
+    <!-- SECTION: RECENT LIVE ORDERS FEED -->
+    <div class="dash-card">
+      <div class="dash-card-header">
+        <div>
+          <h3>🕒 Recent Live Orders Stream</h3>
+          <span style="font-size: 12px; color: var(--text-muted);">Latest transactions and status in restaurant</span>
+        </div>
+        <a href="index.html?view=history" class="btn btn-secondary" style="text-decoration: none;">View Full History 📜</a>
+      </div>
+      <div class="dash-card-body" style="padding: 0;">
+        <div class="orders-table-wrapper" style="border: none; border-radius: 0 0 12px 12px;">
+          <table class="pos-table">
+            <thead>
+              <tr>
+                <th>Order #</th>
+                <th>Time</th>
+                <th>Type / Table</th>
+                <th>Customer</th>
+                <th>Items Summary</th>
+                <th>Total Bill</th>
+                <th>Payment</th>
+              </tr>
+            </thead>
+            <tbody id="dash-recent-orders-body">
+              <!-- Rendered dynamically -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script src="shared.js"></script>
+  <script src="dashboard.js"></script>
+  <script src="pos.js"></script>
+  <script src="kot.js"></script>
+  <script src="bills.js"></script>
+  <script src="history.js"></script>
+  <script>
+    // Ensure dashboard renders when in standalone dashboard.html
+    document.addEventListener('DOMContentLoaded', () => {
+      setTimeout(() => {
+        if (typeof renderDashboard === 'function') renderDashboard();
+      }, 300);
+    });
+  </script>
+</body>
+</html>

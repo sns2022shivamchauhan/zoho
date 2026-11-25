@@ -1,25 +1,104 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Khana Khajana - Smart Restaurant POS & KOT</title>
   <link rel="stylesheet" href="style.css">
   <script src="https://js.zohostatic.com/creator/widgets/version/1.0/widgetsdk-min.js"></script>
+  <script>
+    (function () {
+      try {
+        var v = null;
+        var p = new URLSearchParams(window.location.search);
+        if (p.get('view')) {
+          v = p.get('view');
+        }
+
+        // 0. Check localStorage target view (set when clicking tabs from other forms)
+        if (!v) {
+          try {
+            var st = localStorage.getItem('pos_target_view');
+            if (st) v = st;
+          } catch (e) { }
+        }
+
+        // 1. Direct page parameter
+        if (!v) {
+          var pg = (p.get('page') || p.get('pageName') || p.get('page_name') || p.get('pageLinkName') || '').toLowerCase();
+          if (pg.includes('smart') || pg.includes('pos')) v = 'pos';
+          else if (pg.includes('dash')) v = 'dashboard';
+        }
+
+        // 2. Parent window hash check (specifically checks Zoho Creator #Page:Smart_POS vs #Page:Dashboard)
+        if (!v) {
+          try {
+            if (window.parent && window.parent.location) {
+              var parentHash = (window.parent.location.hash || '').toLowerCase();
+              if (parentHash.includes('smart')) v = 'pos';
+              else if (parentHash.includes('dash')) v = 'dashboard';
+            }
+          } catch (e) { }
+        }
+
+        // 3. Parent document title or href if accessible
+        if (!v) {
+          try {
+            if (window.parent && window.parent.document) {
+              var pTitle = (window.parent.document.title || '').toLowerCase();
+              if (pTitle.includes('smart') || pTitle.includes('pos')) v = 'pos';
+              else if (pTitle.includes('dash')) v = 'dashboard';
+            }
+          } catch (e) { }
+        }
+
+        // 4. Frame name or window hash
+        if (!v) {
+          try {
+            var wn = (window.name || '').toLowerCase();
+            if (wn.includes('smart')) v = 'pos';
+            else if (wn.includes('dash')) v = 'dashboard';
+
+            var wh = (window.location.hash || '').toLowerCase();
+            if (wh.includes('smart')) v = 'pos';
+            else if (wh.includes('dash')) v = 'dashboard';
+          } catch (e) { }
+        }
+
+        // If explicitly detected, save it
+        if (v) {
+          window.__earlyDetectedView = v;
+        }
+
+        // Default fallback: pos for POS terminal
+        var activeView = v || 'pos';
+
+        var styleEl = document.createElement('style');
+        styleEl.id = 'early-view-style';
+        styleEl.innerHTML =
+          '#view-dashboard, #view-pos, #view-kot, #view-bills, #view-history { display: none !important; } ' +
+          '#view-' + activeView + ' { display: flex !important; } ' +
+          (activeView !== 'dashboard' ? '#tab-' + activeView + ' { background: #2563eb !important; color: #fff !important; }' : '');
+        document.head.appendChild(styleEl);
+      } catch (e) { }
+    })();
+  </script>
 </head>
+
 <body>
   <div class="pos-container">
     <!-- TOP HEADER NAVBAR -->
     <header class="pos-header">
-      <div class="header-left">
+      <div class="header-left" onclick="switchView('dashboard')" style="cursor: pointer;" title="Go to Dashboard">
         <span class="brand-icon">🍽️</span>
         <div>
-          <h1 class="brand-title">Khana Khajana POS</h1>
+          <h1 class="brand-title">Restaurant POS</h1>
           <span class="brand-subtitle">Smart Restaurant Terminal</span>
         </div>
       </div>
 
-      <!-- INSTANT TAB SWITCHER (No iframe reload, zero disconnect) -->
+      <!-- INSTANT TAB SWITCHER (Only the 3 requested operational tabs) -->
       <nav class="pos-nav-tabs">
         <button class="nav-tab active" id="tab-pos" onclick="switchView('pos')">
           🛒 New Order (POS)
@@ -29,9 +108,6 @@
         </button>
         <button class="nav-tab" id="tab-bills" onclick="switchView('bills')">
           🧾 Active Bills
-        </button>
-        <button class="nav-tab" id="tab-history" onclick="switchView('history')">
-          📜 Order History
         </button>
       </nav>
 
@@ -43,8 +119,222 @@
       </div>
     </header>
 
+    <!-- ==================== VIEW 0: EXECUTIVE RESTAURANT DASHBOARD ==================== -->
+    <main class="dashboard-layout" id="view-dashboard" style="display: none !important;">
+      <!-- DASHBOARD HEADER -->
+      <div class="dash-top-bar">
+        <div class="dash-welcome">
+          <h2>📊 Restaurant Operations Dashboard</h2>
+          <p>Real-time performance, live dining tables, kitchen pipeline & revenue overview</p>
+        </div>
+        <div class="dash-controls">
+          <div class="dash-time-filters">
+            <button class="dash-pill-btn active" id="dash-filter-today"
+              onclick="setDashboardTimeFilter('today')">Today</button>
+            <button class="dash-pill-btn" id="dash-filter-week" onclick="setDashboardTimeFilter('week')">This
+              Week</button>
+            <button class="dash-pill-btn" id="dash-filter-all" onclick="setDashboardTimeFilter('all')">All Time</button>
+          </div>
+          <button class="btn btn-refresh" id="dash-refresh-btn" onclick="refreshDashboard()">🔄 Refresh Stats</button>
+        </div>
+      </div>
+
+      <!-- KPI METRIC CARDS -->
+      <div class="dash-kpi-grid">
+        <!-- 1. Total Revenue -->
+        <div class="dash-kpi-card kpi-revenue">
+          <div class="dash-kpi-header">
+            <span class="dash-kpi-label">Today's Revenue</span>
+            <div class="dash-kpi-icon-box">💰</div>
+          </div>
+          <div class="dash-kpi-val" id="dash-stat-revenue">₹0.00</div>
+          <div class="dash-kpi-sub" id="dash-stat-pending-revenue">₹0.00 pending collection</div>
+        </div>
+
+        <!-- 2. Total Orders -->
+        <div class="dash-kpi-card kpi-orders">
+          <div class="dash-kpi-header">
+            <span class="dash-kpi-label">Total Orders Placed</span>
+            <div class="dash-kpi-icon-box">🛍️</div>
+          </div>
+          <div class="dash-kpi-val" id="dash-stat-orders">0</div>
+          <div class="dash-kpi-sub" id="dash-stat-orders-sub">0 Dine-In • 0 Takeaway • 0 Delivery</div>
+        </div>
+
+        <!-- 3. Table Occupancy -->
+        <div class="dash-kpi-card kpi-occupancy">
+          <div class="dash-kpi-header">
+            <span class="dash-kpi-label">Table Occupancy</span>
+            <div class="dash-kpi-icon-box">🪑</div>
+          </div>
+          <div class="dash-kpi-val" id="dash-stat-occupancy">0 / 0 Tables (0%)</div>
+          <div class="dash-progress-track">
+            <div class="dash-progress-bar" id="dash-stat-occupancy-bar" style="width: 0%;"></div>
+          </div>
+          <div class="dash-kpi-sub" id="dash-stat-occupancy-sub">0 Available • 0 Occupied</div>
+        </div>
+
+        <!-- 4. Kitchen Queue -->
+        <div class="dash-kpi-card kpi-kitchen">
+          <div class="dash-kpi-header">
+            <span class="dash-kpi-label">Active Kitchen Tickets</span>
+            <div class="dash-kpi-icon-box">👨‍🍳</div>
+          </div>
+          <div class="dash-kpi-val" id="dash-stat-kitchen">0 Live Tickets</div>
+          <div class="dash-kpi-sub" id="dash-stat-kitchen-sub">0 New • 0 Cooking • 0 Ready</div>
+        </div>
+
+        <!-- 5. Average Order Value -->
+        <div class="dash-kpi-card kpi-aov">
+          <div class="dash-kpi-header">
+            <span class="dash-kpi-label">Avg Order Value (AOV)</span>
+            <div class="dash-kpi-icon-box">🎯</div>
+          </div>
+          <div class="dash-kpi-val" id="dash-stat-aov">₹0.00</div>
+          <div class="dash-kpi-sub">Average spend per customer</div>
+        </div>
+
+        <!-- 6. Unsettled Bills -->
+        <div class="dash-kpi-card kpi-unpaid">
+          <div class="dash-kpi-header">
+            <span class="dash-kpi-label">Pending Collection</span>
+            <div class="dash-kpi-icon-box">⏳</div>
+          </div>
+          <div class="dash-kpi-val" id="dash-stat-unsettled-count">0 Unsettled Bills</div>
+          <div class="dash-kpi-sub">Active tables awaiting payment</div>
+        </div>
+      </div>
+
+      <!-- ANALYTICS ROW: CHANNELS, PAYMENT SPLIT & PEAK HOURS & TOP DISHES -->
+      <div class="dash-analytics-row">
+        <!-- LEFT: CHANNELS & PAYMENT BREAKDOWN -->
+        <div class="dash-card">
+          <div class="dash-card-header">
+            <h3>📈 Sales Channels & Peak Hours</h3>
+          </div>
+          <div class="dash-card-body">
+            <!-- Channel Multi-segment Bar -->
+            <div class="dash-channel-section">
+              <div class="dash-channel-label-row">
+                <span>Order Channels Split</span>
+              </div>
+              <div class="dash-channel-stacked-bar">
+                <div class="dash-channel-seg dinein" id="dash-bar-dinein" style="width: 0%;"></div>
+                <div class="dash-channel-seg takeaway" id="dash-bar-takeaway" style="width: 0%;"></div>
+                <div class="dash-channel-seg delivery" id="dash-bar-delivery" style="width: 0%;"></div>
+              </div>
+              <div class="dash-channel-legend">
+                <div class="dash-legend-item">
+                  <span class="dot dinein"></span> Dine-In: <span id="dash-txt-dinein">0 (0%)</span>
+                </div>
+                <div class="dash-legend-item">
+                  <span class="dot takeaway"></span> Takeaway: <span id="dash-txt-takeaway">0 (0%)</span>
+                </div>
+                <div class="dash-legend-item">
+                  <span class="dot delivery"></span> Delivery: <span id="dash-txt-delivery">0 (0%)</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Payment Split Bar -->
+            <div class="dash-pay-section">
+              <div class="dash-channel-label-row">
+                <span>Payment Settlement Ratio</span>
+              </div>
+              <div class="dash-channel-stacked-bar">
+                <div class="dash-channel-seg paid" id="dash-pay-bar-paid" style="width: 100%;"></div>
+                <div class="dash-channel-seg pending" id="dash-pay-bar-pending" style="width: 0%;"></div>
+              </div>
+              <div class="dash-channel-legend">
+                <div class="dash-legend-item">
+                  <span class="dot paid"></span> Settled: <span id="dash-pay-txt-paid">₹0.00</span>
+                </div>
+                <div class="dash-legend-item">
+                  <span class="dot pending"></span> Pending: <span id="dash-pay-txt-pending">₹0.00</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Peak Hours Hourly Bar Chart -->
+            <div class="dash-hourly-section">
+              <div class="dash-channel-label-row">
+                <span>Peak Dining Hours (Meal Slots)</span>
+              </div>
+              <div class="dash-hourly-chart" id="dash-hourly-chart">
+                <!-- Rendered dynamically -->
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- RIGHT: TOP 5 BEST SELLING DISHES -->
+        <div class="dash-card">
+          <div class="dash-card-header">
+            <h3>🔥 Top 5 Best Selling Dishes</h3>
+            <span style="font-size: 11px; color: var(--text-muted);">By quantity ordered</span>
+          </div>
+          <div class="dash-card-body">
+            <div class="top-dishes-list" id="dash-top-dishes-list">
+              <!-- Rendered dynamically -->
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SECTION: LIVE DINING TABLES FLOOR MAP -->
+      <div class="dash-card">
+        <div class="dash-card-header">
+          <div>
+            <h3>🪑 Live Dining Floor & Table Status</h3>
+            <span style="font-size: 12px; color: var(--text-muted);">Real-time table occupancy, active running bills,
+              and 1-click order punch</span>
+          </div>
+          <div class="dash-tables-legend">
+            <span class="legend-badge available">🟢 Available</span>
+            <span class="legend-badge occupied">🔴 Occupied</span>
+          </div>
+        </div>
+        <div class="dash-card-body">
+          <div class="dash-tables-grid" id="dash-tables-grid">
+            <!-- Dynamic Table Cards -->
+          </div>
+        </div>
+      </div>
+
+      <!-- SECTION: RECENT LIVE ORDERS FEED -->
+      <div class="dash-card">
+        <div class="dash-card-header">
+          <div>
+            <h3>🕒 Recent Live Orders Stream</h3>
+            <span style="font-size: 12px; color: var(--text-muted);">Latest transactions and status in restaurant</span>
+          </div>
+          <button class="btn btn-secondary" onclick="switchView('history')">View Full History 📜</button>
+        </div>
+        <div class="dash-card-body" style="padding: 0;">
+          <div class="orders-table-wrapper" style="border: none; border-radius: 0 0 12px 12px;">
+            <table class="pos-table">
+              <thead>
+                <tr>
+                  <th>Order #</th>
+                  <th>Time</th>
+                  <th>Type / Table</th>
+                  <th>Customer</th>
+                  <th>Items Summary</th>
+                  <th>Total Bill</th>
+                  <th>Payment</th>
+                </tr>
+              </thead>
+              <tbody id="dash-recent-orders-body">
+                <!-- Rendered dynamically -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </main>
+
     <!-- ==================== VIEW 1: TOUCH POS ==================== -->
-    <main class="pos-layout" id="view-pos">
+    <main class="pos-layout" id="view-pos" style="display: none;">
       <!-- LEFT SECTION: TABLES & DISHES -->
       <section class="menu-section">
         <!-- TABLE SELECTOR BAR -->
@@ -57,7 +347,8 @@
             </div>
           </div>
           <div class="tables-scroll" id="tables-container">
-            <div style="padding: 8px 12px; color: var(--text-muted); font-size: 12px;">⏳ Loading tables from Zoho...</div>
+            <div style="padding: 8px 12px; color: var(--text-muted); font-size: 12px;">⏳ Loading tables from Zoho...
+            </div>
           </div>
         </div>
 
@@ -70,7 +361,6 @@
           <div class="order-type-toggle">
             <label class="toggle-btn active" id="type-dinein" onclick="setOrderType('Dine-In')">Dine-In</label>
             <label class="toggle-btn" id="type-takeaway" onclick="setOrderType('Takeaway')">Takeaway</label>
-            <label class="toggle-btn" id="type-delivery" onclick="setOrderType('Delivery')">Delivery</label>
           </div>
         </div>
 
@@ -81,7 +371,8 @@
 
         <!-- FOOD MENU CARDS GRID -->
         <div class="menu-grid" id="menu-grid">
-          <div style="grid-column: 1/-1; text-align: center; padding: 40px; color: var(--text-muted); font-size: 14px;">⏳ Loading food menu from Zoho...</div>
+          <div style="grid-column: 1/-1; text-align: center; padding: 40px; color: var(--text-muted); font-size: 14px;">
+            ⏳ Loading food menu from Zoho...</div>
         </div>
       </section>
 
@@ -90,7 +381,8 @@
         <div class="cart-header">
           <div>
             <h2 class="cart-title">New Order Cart</h2>
-            <div class="cart-meta">Table: <strong id="selected-table-label">None</strong> | Type: <span id="selected-type-label">Dine-In</span></div>
+            <div class="cart-meta">Table: <strong id="selected-table-label">None</strong> | Type: <span
+                id="selected-type-label">Dine-In</span></div>
           </div>
           <button class="clear-btn" onclick="clearCart()">Clear</button>
         </div>
@@ -166,7 +458,12 @@
         <!-- COLUMN 3: SERVED / READY -->
         <div class="kot-column col-served">
           <div class="col-header">
-            <div style="display: flex; justify-content: space-between; align-items: center; width: 100%;"><h3>✅ Served / Ready <span class="count-badge" id="count-served">0</span></h3><button onclick="clearAllServedTickets()" style="background: none; border: none; color: var(--text-muted); font-size: 11px; cursor: pointer; text-decoration: underline;">Clear All</button></div>
+            <div style="display: flex; justify-content: space-between; align-items: center; width: 100%;">
+              <h3>✅ Served / Ready <span class="count-badge" id="count-served">0</span></h3><button
+                onclick="clearAllServedTickets()"
+                style="background: none; border: none; color: var(--text-muted); font-size: 11px; cursor: pointer; text-decoration: underline;">Clear
+                All</button>
+            </div>
           </div>
           <div class="kot-cards-container" id="kot-list-served">
             <!-- Cards rendered here -->
@@ -180,6 +477,96 @@
       <div class="page-header-row">
         <h2>Active Orders & Bill Settlement</h2>
         <button class="btn btn-refresh" onclick="refreshBills()">🔄 Refresh Orders</button>
+      </div>
+
+      <!-- ADVANCED MULTI-FILTER PANEL (DATE, NAME, CHANNEL, PAYMENT, TABLE) -->
+      <div class="rep-advanced-filter-card" style="margin-bottom: 16px;">
+        <div class="rep-filter-row rep-filter-row-top">
+          <!-- Date Presets -->
+          <div class="rep-filter-group">
+            <label class="rep-filter-label">📅 Quick Date:</label>
+            <div class="dash-time-filters">
+              <button class="dash-pill-btn active" id="bills-filter-all" onclick="setBillsDateFilter('all')">All
+                Time</button>
+              <button class="dash-pill-btn" id="bills-filter-today" onclick="setBillsDateFilter('today')">Today</button>
+              <button class="dash-pill-btn" id="bills-filter-yesterday"
+                onclick="setBillsDateFilter('yesterday')">Yesterday</button>
+              <button class="dash-pill-btn" id="bills-filter-week" onclick="setBillsDateFilter('week')">Last 7
+                Days</button>
+              <button class="dash-pill-btn" id="bills-filter-month" onclick="setBillsDateFilter('month')">This
+                Month</button>
+            </div>
+          </div>
+
+          <!-- Custom Date Range -->
+          <div class="rep-filter-group rep-date-picker-group">
+            <label class="rep-filter-label">📆 Custom Range:</label>
+            <div class="rep-date-inputs">
+              <input type="date" id="bills-from-date" class="rep-date-control" title="Start Date"
+                onchange="setBillsCustomDate()">
+              <span class="rep-date-sep">to</span>
+              <input type="date" id="bills-to-date" class="rep-date-control" title="End Date"
+                onchange="setBillsCustomDate()">
+            </div>
+          </div>
+        </div>
+
+        <div class="rep-filter-row rep-filter-row-bottom">
+          <!-- Customer / Name / Keyword Search -->
+          <div class="rep-filter-group rep-search-group">
+            <label class="rep-filter-label">🔍 Search Customer / Order:</label>
+            <div class="rep-input-icon-box">
+              <span class="rep-icon">🔍</span>
+              <input type="text" id="bills-search-input" class="rep-text-control"
+                placeholder="Search customer, order #, table, dish..." oninput="setBillsSearch(this.value)">
+              <button class="rep-clear-search-btn" id="bills-clear-search" onclick="clearBillsSearch()"
+                title="Clear search" style="display: none;">✕</button>
+            </div>
+          </div>
+
+          <!-- Channel Filter -->
+          <div class="rep-filter-group">
+            <label class="rep-filter-label">🛵 Order Channel:</label>
+            <select id="bills-channel-select" class="rep-select-control" onchange="setBillsChannelFilter(this.value)">
+              <option value="all">All Channels</option>
+              <option value="Dine-In">🍽️ Dine-In</option>
+              <option value="Takeaway">📦 Takeaway</option>
+              <option value="Delivery">🛵 Delivery</option>
+            </select>
+          </div>
+
+          <!-- Payment Status Filter -->
+          <div class="rep-filter-group">
+            <label class="rep-filter-label">💳 Payment:</label>
+            <select id="bills-payment-select" class="rep-select-control" onchange="setBillsPaymentFilter(this.value)">
+              <option value="all">All Payments</option>
+              <option value="Unpaid">⏳ Unpaid / Pending</option>
+              <option value="Paid">✅ Paid / Settled</option>
+            </select>
+          </div>
+
+          <!-- Table Filter -->
+          <div class="rep-filter-group">
+            <label class="rep-filter-label">🪑 Table:</label>
+            <select id="bills-table-select" class="rep-select-control" onchange="setBillsTableFilter(this.value)">
+              <option value="all">All Tables</option>
+            </select>
+          </div>
+
+          <!-- Filter Reset Action -->
+          <div class="rep-filter-group rep-filter-actions-group">
+            <label class="rep-filter-label" style="visibility: hidden;">Reset</label>
+            <button class="rep-reset-btn" onclick="resetAllBillsFilters()" title="Reset all filters to default">
+              ✕ Reset Filters
+            </button>
+          </div>
+        </div>
+
+        <!-- Filter status bar -->
+        <div class="rep-filter-status-bar" id="bills-filter-status-bar">
+          <span id="bills-filter-count-badge" class="rep-count-badge">Showing all records</span>
+          <div id="bills-active-filter-tags" class="rep-active-tags"></div>
+        </div>
       </div>
 
       <div class="orders-table-wrapper">
@@ -244,24 +631,94 @@
         </div>
       </div>
 
-      <!-- FILTER CONTROLS BAR -->
-      <div class="history-controls">
-        <div class="history-search">
-          <span style="font-size: 14px;">🔍</span>
-          <input type="text" id="hist-search-input" placeholder="Search by Order #, Customer, Table, Dish..." oninput="filterHistoryTable()">
+      <!-- ADVANCED MULTI-FILTER PANEL (DATE, NAME, CHANNEL, PAYMENT, TABLE) -->
+      <div class="rep-advanced-filter-card" style="margin-bottom: 16px;">
+        <div class="rep-filter-row rep-filter-row-top">
+          <!-- Date Presets -->
+          <div class="rep-filter-group">
+            <label class="rep-filter-label">📅 Quick Date:</label>
+            <div class="dash-time-filters">
+              <button class="dash-pill-btn active" id="hist-filter-all" onclick="setHistoryDateFilter('all')">All
+                Time</button>
+              <button class="dash-pill-btn" id="hist-filter-today"
+                onclick="setHistoryDateFilter('today')">Today</button>
+              <button class="dash-pill-btn" id="hist-filter-yesterday"
+                onclick="setHistoryDateFilter('yesterday')">Yesterday</button>
+              <button class="dash-pill-btn" id="hist-filter-week" onclick="setHistoryDateFilter('week')">Last 7
+                Days</button>
+              <button class="dash-pill-btn" id="hist-filter-month" onclick="setHistoryDateFilter('month')">This
+                Month</button>
+            </div>
+          </div>
+
+          <!-- Custom Date Range -->
+          <div class="rep-filter-group rep-date-picker-group">
+            <label class="rep-filter-label">📆 Custom Range:</label>
+            <div class="rep-date-inputs">
+              <input type="date" id="hist-from-date" class="rep-date-control" title="Start Date"
+                onchange="setHistoryCustomDate()">
+              <span class="rep-date-sep">to</span>
+              <input type="date" id="hist-to-date" class="rep-date-control" title="End Date"
+                onchange="setHistoryCustomDate()">
+            </div>
+          </div>
         </div>
 
-        <div class="history-filters">
-          <button class="filter-pill-btn active" id="hist-filter-all" onclick="setHistoryStatusFilter('all')">All Orders</button>
-          <button class="filter-pill-btn" id="hist-filter-paid" onclick="setHistoryStatusFilter('paid')">Paid Only</button>
-          <button class="filter-pill-btn" id="hist-filter-unpaid" onclick="setHistoryStatusFilter('unpaid')">Unpaid Only</button>
+        <div class="rep-filter-row rep-filter-row-bottom">
+          <!-- Customer / Name / Keyword Search -->
+          <div class="rep-filter-group rep-search-group">
+            <label class="rep-filter-label">🔍 Search Customer / Order:</label>
+            <div class="rep-input-icon-box">
+              <span class="rep-icon">🔍</span>
+              <input type="text" id="hist-search-input" class="rep-text-control"
+                placeholder="Search customer, order #, table, dish..." oninput="setHistorySearch(this.value)">
+              <button class="rep-clear-search-btn" id="hist-clear-search" onclick="clearHistorySearch()"
+                title="Clear search" style="display: none;">✕</button>
+            </div>
+          </div>
 
-          <select class="history-type-select" onchange="setHistoryTypeFilter(this.value)">
-            <option value="all">All Order Types</option>
-            <option value="Dine-In">🍽️ Dine-In</option>
-            <option value="Takeaway">📦 Takeaway</option>
-            <option value="Delivery">🛵 Delivery</option>
-          </select>
+          <!-- Channel Filter -->
+          <div class="rep-filter-group">
+            <label class="rep-filter-label">🛵 Order Channel:</label>
+            <select id="hist-channel-select" class="rep-select-control" onchange="setHistoryChannelFilter(this.value)">
+              <option value="all">All Channels</option>
+              <option value="Dine-In">🍽️ Dine-In</option>
+              <option value="Takeaway">📦 Takeaway</option>
+              <option value="Delivery">🛵 Delivery</option>
+            </select>
+          </div>
+
+          <!-- Payment Status Filter -->
+          <div class="rep-filter-group">
+            <label class="rep-filter-label">💳 Payment:</label>
+            <select id="hist-payment-select" class="rep-select-control" onchange="setHistoryPaymentFilter(this.value)">
+              <option value="all">All Payments</option>
+              <option value="Paid">✅ Paid / Settled</option>
+              <option value="Unpaid">⏳ Unpaid / Pending</option>
+            </select>
+          </div>
+
+          <!-- Table Filter -->
+          <div class="rep-filter-group">
+            <label class="rep-filter-label">🪑 Table:</label>
+            <select id="hist-table-select" class="rep-select-control" onchange="setHistoryTableFilter(this.value)">
+              <option value="all">All Tables</option>
+            </select>
+          </div>
+
+          <!-- Filter Reset Action -->
+          <div class="rep-filter-group rep-filter-actions-group">
+            <label class="rep-filter-label" style="visibility: hidden;">Reset</label>
+            <button class="rep-reset-btn" onclick="resetAllHistoryFilters()" title="Reset all filters to default">
+              ✕ Reset Filters
+            </button>
+          </div>
+        </div>
+
+        <!-- Filter status bar -->
+        <div class="rep-filter-status-bar" id="hist-filter-status-bar">
+          <span id="hist-filter-count-badge" class="rep-count-badge">Showing all records</span>
+          <div id="hist-active-filter-tags" class="rep-active-tags"></div>
         </div>
       </div>
 
@@ -290,7 +747,8 @@
   </div>
 
   <!-- THERMAL RECEIPT MODAL -->
-  <div class="modal-overlay" id="receipt-modal" style="display: none;" onclick="if(event.target === this) closeReceipt()">
+  <div class="modal-overlay" id="receipt-modal" style="display: none;"
+    onclick="if(event.target === this) closeReceipt()">
     <div class="receipt-box">
       <div class="receipt-actions">
         <button class="btn btn-print" onclick="printReceipt()">🖨️ Print Receipt</button>
@@ -304,9 +762,11 @@
 
   <!-- SEPARATE, HIGHLY READABLE CODE MODULES -->
   <script src="shared.js"></script>
+  <script src="dashboard.js"></script>
   <script src="pos.js"></script>
   <script src="kot.js"></script>
   <script src="bills.js"></script>
   <script src="history.js"></script>
 </body>
+
 </html>
