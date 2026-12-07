@@ -5,7 +5,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Khana Khajana - Smart Restaurant POS & KOT</title>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=20261205d">
   <script src="https://js.zohostatic.com/creator/widgets/version/1.0/widgetsdk-min.js"></script>
   <script>
     (function () {
@@ -405,6 +405,19 @@
             <span>Sub Total:</span>
             <span id="sub-total-val">₹0.00</span>
           </div>
+          <div class="summary-line discount-line">
+            <span style="font-weight: 600; color: #166534; font-size: 11px; display: flex; align-items: center; gap: 4px;">
+              🏷️ Discount:
+            </span>
+            <div class="discount-controls">
+              <input type="number" id="cart-discount-input" class="discount-input" min="0" step="any" placeholder="0" value="0" oninput="onCartDiscountChange()">
+              <select id="cart-discount-type" class="discount-select" onchange="onCartDiscountChange()">
+                <option value="flat">₹ Flat</option>
+                <option value="percent">% Off</option>
+              </select>
+              <span id="discount-val" class="discount-amount">-₹0.00</span>
+            </div>
+          </div>
           <div class="summary-line">
             <span>CGST (<span id="cgst-rate">2.5</span>%):</span>
             <span id="cgst-val">₹0.00</span>
@@ -476,7 +489,10 @@
     <main class="bills-layout" id="view-bills" style="display: none;">
       <div class="page-header-row">
         <h2>Active Orders & Bill Settlement</h2>
-        <button class="btn btn-refresh" onclick="refreshBills()">🔄 Refresh Orders</button>
+        <div style="display: flex; gap: 8px; align-items: center;">
+          <button class="btn btn-refresh" onclick="inspectZohoOrderData()" title="Check raw fields returned by Zoho Orders report" style="background: #f8fafc; color: #475569; border: 1px solid #cbd5e1; font-size: 12px;">🔍 Check Zoho Fields</button>
+          <button class="btn btn-refresh" onclick="refreshBills()">🔄 Refresh Orders</button>
+        </div>
       </div>
 
       <!-- ADVANCED MULTI-FILTER PANEL (DATE, NAME, CHANNEL, PAYMENT, TABLE) -->
@@ -761,12 +777,12 @@
   </div>
 
   <!-- SEPARATE, HIGHLY READABLE CODE MODULES -->
-  <script src="shared.js"></script>
-  <script src="dashboard.js"></script>
-  <script src="pos.js"></script>
-  <script src="kot.js"></script>
-  <script src="bills.js"></script>
-  <script src="history.js"></script>
+  <script src="shared.js?v=20261205d"></script>
+  <script src="dashboard.js?v=20261205d"></script>
+  <script src="pos.js?v=20261205d"></script>
+  <script src="kot.js?v=20261205d"></script>
+  <script src="bills.js?v=20261205d"></script>
+  <script src="history.js?v=20261205d"></script>
 </body>
 
 </html>

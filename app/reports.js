@@ -22,45 +22,13 @@ try {
   }
 } catch(e) {}
 
-let reportDateRange = 'today';
+let reportDateRange = 'all';
 let reportCustomStartDate = '';
 let reportCustomEndDate = '';
 let reportSearchQuery = '';
 let reportChannelFilter = 'all';
 let reportPaymentFilter = 'all';
 let reportTableFilter = 'all';
-
-// Robust Date Parsing Helper across ISO and Zoho Creator date-time formats
-function parseOrderDate(o) {
-  if (o._parsedDate) return o._parsedDate;
-  const raw = o.date || o.time || o.rawTime || o.Added_Time || '';
-  if (!raw || String(raw).toLowerCase().includes('just now')) {
-    o._parsedDate = new Date();
-    return o._parsedDate;
-  }
-  let d = new Date(raw);
-  if (!isNaN(d.getTime())) {
-    o._parsedDate = d;
-    return d;
-  }
-  const parts = String(raw).trim().split(/[\s,]+/);
-  if (parts.length > 0) {
-    const slashParts = parts[0].split(/[-\/]/);
-    if (slashParts.length === 3) {
-      const months = { jan:0, feb:1, mar:2, apr:3, may:4, jun:5, jul:6, aug:7, sep:8, oct:9, nov:10, dec:11 };
-      const mStr = slashParts[1].toLowerCase().substring(0, 3);
-      if (months[mStr] !== undefined) {
-        d = new Date(parseInt(slashParts[2]), months[mStr], parseInt(slashParts[0]));
-        if (!isNaN(d.getTime())) {
-          o._parsedDate = d;
-          return d;
-        }
-      }
-    }
-  }
-  o._parsedDate = new Date();
-  return o._parsedDate;
-}
 
 // Master Multi-Filter Engine (Date, Name, Channel, Payment, Table)
 function getReportFilteredOrders() {
@@ -84,11 +52,13 @@ function getReportFilteredOrders() {
     endCustom = new Date(reportCustomEndDate + 'T23:59:59.999');
   }
 
+  const parseFn = (typeof parseOrderDate === 'function') ? parseOrderDate : (() => new Date());
+
   const filtered = ordersData.filter(o => {
     // 1. DATE-WISE FILTER
-    const orderDate = parseOrderDate(o);
+    const orderDate = parseFn(o);
     const timeStr = String(o.time || '').toLowerCase();
-    const isJustNow = timeStr.includes('just now') || timeStr.includes('today');
+    const isJustNow = timeStr.includes('just now');
 
     if (reportDateRange === 'custom') {
       if (startCustom && orderDate < startCustom) return false;
@@ -155,6 +125,9 @@ function getReportFilteredOrders() {
 
     return true;
   });
+
+  // Sort newest orders first
+  filtered.sort((a, b) => String(b.id).localeCompare(String(a.id), undefined, { numeric: true }));
 
   updateFilterStatusBar(filtered.length, ordersData.length);
   return filtered;
@@ -362,6 +335,9 @@ function switchReportTab(tabName) {
 async function refreshReports() {
   const btn = document.getElementById('rep-refresh-btn');
   if (btn) btn.innerHTML = '⏳ Loading...';
+  if (typeof hydratedOrderIds !== 'undefined' && hydratedOrderIds && typeof hydratedOrderIds.clear === 'function') {
+    hydratedOrderIds.clear();
+  }
   if (typeof isZohoReady !== 'undefined' && isZohoReady) {
     await loadLiveOrders();
   }
@@ -454,13 +430,43 @@ function renderSalesReport(orders) {
 
     const isPaid = o.payment === 'Paid';
 
+    if (!o.items || o.items.length === 0) {
+      if (Array.isArray(kotTickets)) {
+        const kot = kotTickets.find(t => String(t.orderId) === String(o.id) || String(t.orderNumber) === String(o.orderNumber));
+        if (kot && Array.isArray(kot.items) && kot.items.length > 0) {
+          o.items = [...kot.items];
+        }
+      }
+      if (!o.items || o.items.length === 0) {
+        if (typeof getCachedItemsForOrder === 'function') {
+          const recovered = getCachedItemsForOrder(o.id, o.orderNumber);
+          if (recovered.length > 0) o.items = recovered;
+        } else {
+          try {
+            const cached = localStorage.getItem('pos_order_items_' + o.id) || localStorage.getItem('pos_order_items_' + o.orderNumber);
+            if (cached) {
+              const parsed = JSON.parse(cached);
+              if (Array.isArray(parsed) && parsed.length > 0) o.items = parsed;
+            }
+          } catch(e) {}
+        }
+      }
+    }
+
+    let totalQty = 0;
+    if (Array.isArray(o.items) && o.items.length > 0) {
+      totalQty = o.items.reduce((acc, it) => acc + (parseInt(it.qty) || 1), 0);
+    }
+
+    const displayTime = (typeof formatOrderDisplayTime === 'function') ? formatOrderDisplayTime(o) : (o.time || '-');
+
     return `
       <tr>
         <td><strong>#${o.orderNumber}</strong></td>
-        <td>${o.time || 'Today'}</td>
+        <td>${displayTime}</td>
         <td>${o.type || 'Dine-In'}</td>
         <td>${o.customer || 'Guest'}</td>
-        <td>${(o.items || []).length} items</td>
+        <td>${totalQty > 0 ? `${totalQty} items` : (tot > 0 ? '1 item' : '0 items')}</td>
         <td>₹${subtotal.toFixed(2)}</td>
         <td>₹${cgst.toFixed(2)}</td>
         <td>₹${sgst.toFixed(2)}</td>
@@ -513,15 +519,18 @@ function renderItemsReport(orders) {
   let totalQtyAll = 0;
 
   orders.forEach(o => {
+    if ((!o.items || o.items.length === 0) && typeof calculateOrderTotal === 'function') {
+      calculateOrderTotal(o);
+    }
     (o.items || []).forEach(it => {
       const name = it.name || 'Dish';
       const qty = parseInt(it.qty) || 1;
-      const price = parseFloat(it.price) || 0;
+      let price = parseFloat(it.price) || 0;
+      const menuItem = Array.isArray(menuData) ? menuData.find(m => m.name && m.name.toLowerCase() === name.toLowerCase()) : null;
+      if (price === 0 && menuItem && menuItem.price) price = parseFloat(menuItem.price) || 0;
       const rev = qty * price;
 
       if (!itemMap[name]) {
-        // find category in menuData if exists
-        const menuItem = menuData.find(m => m.name === name);
         itemMap[name] = {
           name: name,
           category: menuItem ? menuItem.category : 'Main Course',
@@ -529,6 +538,8 @@ function renderItemsReport(orders) {
           price: price,
           revenue: 0
         };
+      } else if (itemMap[name].price === 0 && price > 0) {
+        itemMap[name].price = price;
       }
       itemMap[name].qty += qty;
       itemMap[name].revenue += rev;
@@ -606,6 +617,7 @@ function renderChannelsReport(orders) {
   };
 
   let grandTotal = 0;
+  let totalChannelItems = 0;
 
   orders.forEach(o => {
     const t = (o.type || 'Dine-In').trim();
@@ -618,7 +630,9 @@ function renderChannelsReport(orders) {
     grandTotal += tot;
 
     (o.items || []).forEach(it => {
-      channels[ch].itemsCount += (parseInt(it.qty) || 1);
+      const q = parseInt(it.qty) || 1;
+      channels[ch].itemsCount += q;
+      totalChannelItems += q;
     });
   });
 
@@ -664,7 +678,7 @@ function renderChannelsReport(orders) {
         <tr class="rep-total-row">
           <td><strong>TOTALS</strong></td>
           <td><strong>${orders.length}</strong></td>
-          <td><strong>--</strong></td>
+          <td><strong>${totalChannelItems}</strong></td>
           <td><strong>₹${orders.length > 0 ? (grandTotal / orders.length).toFixed(2) : '0.00'}</strong></td>
           <td><strong>₹${grandTotal.toFixed(2)}</strong></td>
           <td><strong>100%</strong></td>
@@ -745,6 +759,7 @@ function renderTablesReport(orders) {
   if (!container) return;
 
   const tableMap = {}; // tableName -> { name, capacity, orderCount, revenue }
+  const normalizedLookup = {}; // stripped lower name -> tableMap key
 
   tablesData.forEach(t => {
     tableMap[t.name] = {
@@ -754,14 +769,23 @@ function renderTablesReport(orders) {
       revenue: 0,
       activeStatus: t.status
     };
+    const norm = String(t.name).replace(/^Table\s*/i, '').trim().toLowerCase();
+    if (norm) normalizedLookup[norm] = t.name;
   });
+
+  let totalServed = 0;
+  let totalTableRevenue = 0;
 
   orders.forEach(o => {
     const tbl = (o.table || '').toString().trim();
-    if (tableMap[tbl]) {
+    const normTbl = tbl.replace(/^Table\s*/i, '').trim().toLowerCase();
+    const targetKey = tableMap[tbl] ? tbl : normalizedLookup[normTbl];
+    if (targetKey && tableMap[targetKey]) {
       const tot = typeof calculateOrderTotal === 'function' ? calculateOrderTotal(o) : (o.total || 0);
-      tableMap[tbl].orderCount++;
-      tableMap[tbl].revenue += tot;
+      tableMap[targetKey].orderCount++;
+      tableMap[targetKey].revenue += tot;
+      totalServed++;
+      totalTableRevenue += tot;
     }
   });
 
@@ -786,6 +810,8 @@ function renderTablesReport(orders) {
     `;
   }).join('');
 
+  const overallAvg = totalServed > 0 ? (totalTableRevenue / totalServed) : 0;
+
   container.innerHTML = `
     <table class="pos-table rep-table" id="exportable-report-table">
       <thead>
@@ -801,6 +827,14 @@ function renderTablesReport(orders) {
       <tbody>
         ${rows}
       </tbody>
+      <tfoot>
+        <tr class="rep-total-row">
+          <td colspan="3"><strong>TOTALS</strong></td>
+          <td><strong>${totalServed}</strong></td>
+          <td><strong>₹${overallAvg.toFixed(2)}</strong></td>
+          <td><strong>₹${totalTableRevenue.toFixed(2)}</strong></td>
+        </tr>
+      </tfoot>
     </table>
   `;
 }
@@ -821,8 +855,9 @@ function renderHourlyReport(orders) {
 
   orders.forEach(o => {
     let hour = 13;
-    if (o.time) {
-      const match = String(o.time).match(/(\d+):(\d+)\s*(am|pm)?/i);
+    const dispTimeVal = (typeof formatOrderDisplayTime === 'function') ? formatOrderDisplayTime(o) : (o.time || '');
+    if (dispTimeVal) {
+      const match = String(dispTimeVal).match(/(\d+):(\d+)\s*(am|pm)?/i);
       if (match) {
         let h = parseInt(match[1]);
         const m = match[3] ? match[3].toLowerCase() : '';
@@ -916,10 +951,12 @@ function renderGstReport(orders) {
     totalSgst += sgst;
     totalInvoice += tot;
 
+    const displayTime = (typeof formatOrderDisplayTime === 'function') ? formatOrderDisplayTime(o) : (o.time || '-');
+
     return `
       <tr>
         <td><strong>#${o.orderNumber}</strong></td>
-        <td>${o.time || 'Today'}</td>
+        <td>${displayTime}</td>
         <td>${o.customer || 'Guest'}</td>
         <td>₹${taxable.toFixed(2)}</td>
         <td>₹${cgst.toFixed(2)}</td>

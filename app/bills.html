@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Khana Khajana - Active Bills & Settlement</title>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=20261205d">
   <script src="https://js.zohostatic.com/creator/widgets/version/1.0/widgetsdk-min.js"></script>
 </head>
 <body>
@@ -38,7 +38,10 @@
     <main class="bills-layout">
       <div class="page-header-row">
         <h2>Active Orders & Bill Settlement</h2>
-        <button class="btn btn-refresh" onclick="refreshBills()">🔄 Refresh Orders</button>
+        <div style="display: flex; gap: 8px; align-items: center;">
+          <button class="btn btn-refresh" onclick="inspectZohoOrderData()" title="Check raw fields returned by Zoho Orders report" style="background: #f8fafc; color: #475569; border: 1px solid #cbd5e1; font-size: 12px;">🔍 Check Zoho Fields</button>
+          <button class="btn btn-refresh" onclick="refreshBills()">🔄 Refresh Orders</button>
+        </div>
       </div>
 
       <!-- ADVANCED MULTI-FILTER PANEL (DATE, NAME, CHANNEL, PAYMENT, TABLE) -->
@@ -160,7 +163,7 @@
     </div>
   </div>
 
-  <script src="shared.js"></script>
-  <script src="bills.js"></script>
+  <script src="shared.js?v=20261205d"></script>
+  <script src="bills.js?v=20261205d"></script>
 </body>
 </html>

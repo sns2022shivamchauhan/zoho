@@ -37,7 +37,7 @@ function getFilteredActiveOrders() {
     const parseFn = (typeof parseOrderDate === 'function') ? parseOrderDate : (ord => new Date());
     const orderDate = parseFn(o);
     const timeStr = String(o.time || '').toLowerCase();
-    const isJustNow = timeStr.includes('just now') || timeStr.includes('today');
+    const isJustNow = timeStr.includes('just now');
 
     if (billsDateRange === 'custom') {
       if (startCustom && orderDate < startCustom) return false;
@@ -279,6 +279,9 @@ function populateBillsFilterDropdowns() {
 }
 
 async function refreshBills() {
+  if (typeof hydratedOrderIds !== 'undefined' && hydratedOrderIds && typeof hydratedOrderIds.clear === 'function') {
+    hydratedOrderIds.clear();
+  }
   if (isZohoReady) {
     await loadLiveOrders();
   }
@@ -300,10 +303,45 @@ function renderActiveOrders() {
 
   tbody.innerHTML = displayOrders.map(o => {
     const isPaid = o.payment === 'Paid';
+    const liveStatus = (typeof getOrderLiveStatus === 'function') ? getOrderLiveStatus(o) : (o.status || 'New Order');
     let statusClass = 'new';
-    if (o.status === 'Cooking in Kitchen') statusClass = 'cooking';
-    else if (o.status === 'Served' || o.status === 'Completed') statusClass = 'served';
+    let statusIcon = '🆕';
+    if (liveStatus === 'Cooking in Kitchen' || liveStatus === 'Cooking') {
+      statusClass = 'cooking';
+      statusIcon = '🍳';
+    } else if (liveStatus === 'Served' || liveStatus === 'Completed') {
+      statusClass = 'served';
+      statusIcon = '✅';
+    } else if (liveStatus === 'Ready to Serve' || liveStatus === 'Food Ready') {
+      statusClass = 'ready';
+      statusIcon = '🔔';
+    }
 
+    // Auto-recover items if empty
+    if (!o.items || o.items.length === 0) {
+      if (Array.isArray(kotTickets)) {
+        const kot = kotTickets.find(t => String(t.orderId) === String(o.id) || String(t.orderNumber) === String(o.orderNumber));
+        if (kot && Array.isArray(kot.items) && kot.items.length > 0) {
+          o.items = [...kot.items];
+        }
+      }
+      if (!o.items || o.items.length === 0) {
+        if (typeof getCachedItemsForOrder === 'function') {
+          const recovered = getCachedItemsForOrder(o.id, o.orderNumber);
+          if (recovered.length > 0) o.items = recovered;
+        } else {
+          try {
+            const cached = localStorage.getItem('pos_order_items_' + o.id) || localStorage.getItem('pos_order_items_' + o.orderNumber);
+            if (cached) {
+              const parsed = JSON.parse(cached);
+              if (Array.isArray(parsed) && parsed.length > 0) o.items = parsed;
+            }
+          } catch(e) {}
+        }
+      }
+    }
+
+    const displayTime = (typeof formatOrderDisplayTime === 'function') ? formatOrderDisplayTime(o) : (o.time || 'Just now');
     const grand = calculateOrderTotal(o);
     const isTakeaway = o.type === 'Takeaway' || o.table === 'Takeaway';
     const isDelivery = o.type === 'Delivery' || o.table === 'Delivery';
@@ -315,7 +353,7 @@ function renderActiveOrders() {
     return `
       <tr>
         <td><strong>#${o.orderNumber}</strong></td>
-        <td>${o.time || 'Just now'}</td>
+        <td><strong style="color: #334155; font-size: 12px;">${displayTime}</strong></td>
         <td>
           ${isTakeaway ? `
             <span style="background: #ffedd5; color: #c2410c; border: 1px solid #fed7aa; padding: 2px 8px; border-radius: 6px; font-weight: 700; font-size: 11px;">
@@ -333,7 +371,7 @@ function renderActiveOrders() {
         <td>${o.customer}</td>
         <td style="max-width: 220px; font-size: 11px; color: var(--text-muted); word-break: break-word;">${itemsSummary}</td>
         <td><strong>₹${grand.toFixed(2)}</strong></td>
-        <td><span class="status-pill status-${statusClass}">${o.status}</span></td>
+        <td><span class="status-pill status-${statusClass}">${statusIcon} ${liveStatus}</span></td>
         <td><span class="status-pill status-${isPaid ? 'paid' : 'unpaid'}">${o.payment}</span></td>
         <td>
           ${!isPaid ? `
@@ -349,37 +387,63 @@ function renderActiveOrders() {
   }).join('');
 }
 
-function calculateOrderTotal(o) {
-  if (o.total && o.total > 0) return o.total;
-  const subtotal = o.items.reduce((acc, it) => acc + (it.price * it.qty), 0);
-  const tax = (subtotal * (taxSettings.cgst + taxSettings.sgst)) / 100;
-  return subtotal + tax;
-}
-
 async function payAndCompleteOrder(orderId) {
   const o = ordersData.find(item => String(item.id) === String(orderId) || String(item.orderNumber) === String(orderId));
   if (!o) return;
 
   o.payment = 'Paid';
   o.status = 'Completed';
+  const grandTotal = (typeof calculateOrderTotal === 'function') ? calculateOrderTotal(o) : (parseFloat(o.total) || 0);
+  if (grandTotal > 0) o.total = grandTotal;
+
+  try {
+    localStorage.setItem('pos_order_status_' + o.id, 'Completed');
+    if (o.orderNumber) localStorage.setItem('pos_order_status_' + o.orderNumber, 'Completed');
+    if (Array.isArray(o.items) && o.items.length > 0) {
+      localStorage.setItem('pos_order_items_' + o.id, JSON.stringify(o.items));
+      if (o.orderNumber) localStorage.setItem('pos_order_items_' + o.orderNumber, JSON.stringify(o.items));
+    }
+    if (o.discount) {
+      localStorage.setItem('pos_order_discount_' + o.id, String(o.discount));
+      if (o.orderNumber) localStorage.setItem('pos_order_discount_' + o.orderNumber, String(o.discount));
+    }
+    if (grandTotal > 0) {
+      localStorage.setItem('pos_order_total_' + o.id, String(grandTotal));
+      if (o.orderNumber) localStorage.setItem('pos_order_total_' + o.orderNumber, String(grandTotal));
+    }
+  } catch(e) {}
 
   const isTakeaway = o.type === 'Takeaway' || o.table === 'Takeaway';
   const isDelivery = o.type === 'Delivery' || o.table === 'Delivery';
 
   if (isZohoReady && ZOHO.CREATOR) {
-    try {
-      await ZOHO.CREATOR.API.updateRecord({
-        reportName: 'All_Orders',
-        id: orderId,
-        data: {
-          data: {
-            Payment_Status: 'Paid',
-            Order_Status: 'Completed'
-          }
+    const zohoRecordId = o.id || orderId;
+    const totalRounded = grandTotal > 0 ? Math.round(grandTotal * 100) / 100 : 0;
+    const payloads = totalRounded > 0 ? [
+      { Payment_Status: 'Paid', Order_Status: 'Completed', Grand_Total: totalRounded },
+      { Payment_Status: 'Paid', Order_Status: 'Completed', Total_Amount: totalRounded },
+      { Payment_Status: 'Paid', Order_Status: 'Completed', Total: totalRounded },
+      { Payment_Status: 'Paid', Order_Status: 'Completed' },
+      { Payment_Status: 'Paid', Order_Status: 'Served' },
+      { Payment_Status: 'Paid' }
+    ] : [
+      { Payment_Status: 'Paid', Order_Status: 'Completed' },
+      { Payment_Status: 'Paid', Order_Status: 'Served' },
+      { Payment_Status: 'Paid' }
+    ];
+    for (const payData of payloads) {
+      try {
+        const resp = await ZOHO.CREATOR.API.updateRecord({
+          reportName: 'All_Orders',
+          id: zohoRecordId,
+          data: { data: payData }
+        });
+        if (resp && (resp.code === 3000 || resp.result === 'success' || (resp.data && resp.data.ID))) {
+          break;
         }
-      });
-    } catch (e) {
-      console.warn('Zoho pay update error:', e);
+      } catch (e) {
+        console.warn('Zoho pay update attempt failed:', payData, e);
+      }
     }
 
     if (o.table && !isTakeaway && !isDelivery && o.table !== 'None') {
@@ -412,14 +476,18 @@ async function payAndCompleteOrder(orderId) {
 
   // Clear all active KOT tickets for this completed order
   if (typeof kotTickets !== 'undefined') {
-    kotTickets = kotTickets.filter(t => String(t.orderId) !== String(orderId));
+    kotTickets = kotTickets.filter(t => String(t.orderId) !== String(o.id) && String(t.orderNumber) !== String(o.orderNumber));
     if (typeof saveKOTTickets === 'function') saveKOTTickets();
   }
 
+  if (typeof saveCachedMasterData === 'function') saveCachedMasterData();
   syncTableOccupancy();
   renderActiveOrders();
-  renderTables();
-  renderKOT();
+  if (typeof renderOrderHistory === 'function') renderOrderHistory();
+  if (typeof renderDashboard === 'function') renderDashboard();
+  if (typeof renderActiveReport === 'function') renderActiveReport();
+  if (typeof renderTables === 'function') renderTables();
+  if (typeof renderKOT === 'function') renderKOT();
 
   if (isTakeaway) {
     alert(`✅ Bill for Takeaway Order #${o.orderNumber} (${o.customer}) is Paid!`);
@@ -441,9 +509,17 @@ function openReceipt(orderId) {
   if (!content) return;
 
   const subtotal = o.items.reduce((acc, it) => acc + (it.price * it.qty), 0);
-  const cgst = (subtotal * taxSettings.cgst) / 100;
-  const sgst = (subtotal * taxSettings.sgst) / 100;
-  const grandTotal = o.total > 0 ? o.total : (subtotal + cgst + sgst);
+  let disc = parseFloat(o.discount || 0) || 0;
+  if (!disc) {
+    try {
+      const cachedD = localStorage.getItem('pos_order_discount_' + o.id) || localStorage.getItem('pos_order_discount_' + o.orderNumber);
+      if (cachedD) disc = parseFloat(cachedD) || 0;
+    } catch(e) {}
+  }
+  const taxable = Math.max(0, subtotal - disc);
+  const cgst = (taxable * taxSettings.cgst) / 100;
+  const sgst = (taxable * taxSettings.sgst) / 100;
+  const grandTotal = o.total > 0 ? o.total : (taxable + cgst + sgst);
   const isTakeaway = o.type === 'Takeaway' || o.table === 'Takeaway';
   const isDelivery = o.type === 'Delivery' || o.table === 'Delivery';
 
@@ -473,7 +549,7 @@ function openReceipt(orderId) {
     <div class="thermal-bill">
       ${logoHtml}
       <div class="bill-title">${restName}</div>
-      <div class="bill-subtitle">${restTag}</div>
+      <div class="bill-subtitle" style="font-size: 11px; text-align: center; color: #444; margin-bottom: 4px;">${restTag}</div>
       ${addrHtml}
       ${phoneHtml}
       ${gstHtml}
@@ -484,7 +560,7 @@ function openReceipt(orderId) {
         <span><strong>${isTakeaway ? 'Type' : (isDelivery ? 'Type' : 'Table')}:</strong> ${isTakeaway ? '📦 Takeaway' : (isDelivery ? '🛵 Delivery' : 'Table ' + o.table)}</span>
       </div>
       <div class="bill-row">
-        <span><strong>Date:</strong> ${o.time}</span>
+        <span><strong>Date:</strong> ${(typeof formatOrderDisplayTime === 'function' ? formatOrderDisplayTime(o) : o.time)}</span>
         <span><strong>Type:</strong> ${o.type}</span>
       </div>
       <div class="bill-row">
@@ -504,6 +580,12 @@ function openReceipt(orderId) {
         <span>Subtotal:</span>
         <span>&#8377;${subtotal.toFixed(2)}</span>
       </div>
+      ${disc > 0 ? `
+      <div class="bill-row" style="color: #15803d; font-weight: 700;">
+        <span>Discount:</span>
+        <span>-&#8377;${disc.toFixed(2)}</span>
+      </div>
+      ` : ''}
       <div class="bill-row">
         <span>CGST (${taxSettings.cgst}%):</span>
         <span>&#8377;${cgst.toFixed(2)}</span>

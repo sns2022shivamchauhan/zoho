@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Khana Khajana - Order History & Sales Log</title>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=20261205d">
   <script src="https://js.zohostatic.com/creator/widgets/version/1.0/widgetsdk-min.js"></script>
 </head>
 <body style="background: var(--bg-main); min-height: 100vh; height: 100vh; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column;">
@@ -43,7 +43,10 @@
   <main class="history-layout" id="view-history" style="display: flex; flex: 1 1 auto; min-height: 0; overflow-y: auto;">
     <div class="page-header-row">
       <h2>📜 All Order History & Sales Log</h2>
-      <button class="btn btn-refresh" onclick="refreshHistory()">🔄 Refresh History</button>
+      <div style="display: flex; gap: 8px; align-items: center;">
+        <button class="btn btn-refresh" onclick="inspectZohoOrderData()" title="Check raw fields returned by Zoho Orders report" style="background: #f8fafc; color: #475569; border: 1px solid #cbd5e1; font-size: 12px;">🔍 Check Zoho Fields</button>
+        <button class="btn btn-refresh" onclick="refreshHistory()">🔄 Refresh History</button>
+      </div>
     </div>
 
     <!-- SUMMARY KPI METRICS -->
@@ -196,9 +199,9 @@
     </div>
   </div>
 
-  <script src="shared.js"></script>
-  <script src="bills.js"></script>
-  <script src="history.js"></script>
+  <script src="shared.js?v=20261205d"></script>
+  <script src="bills.js?v=20261205d"></script>
+  <script src="history.js?v=20261205d"></script>
   <script>
     document.addEventListener('DOMContentLoaded', () => {
       setTimeout(() => {

@@ -1,10 +1,10 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Khana Khajana - Restaurant Reports Master</title>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=20261205g">
   <script src="https://js.zohostatic.com/creator/widgets/version/1.0/widgetsdk-min.js"></script>
 </head>
 <body style="background: var(--bg-main); min-height: 100vh; height: 100vh; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column;">
@@ -40,7 +40,7 @@
   </header>
 
   <!-- REPORTS MASTER CONTAINER -->
-  <main class="reports-layout">
+  <main class="reports-layout" style="display: flex; flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding-bottom: 80px;">
     <!-- REPORT CONTROLS & DATE FILTER BAR -->
     <div class="reports-filter-bar">
       <div class="reports-header-text">
@@ -63,11 +63,11 @@
         <div class="rep-filter-group">
           <label class="rep-filter-label">📅 Quick Date:</label>
           <div class="dash-time-filters">
-            <button class="dash-pill-btn active" id="rep-filter-today" onclick="setReportDateFilter('today')">Today</button>
+            <button class="dash-pill-btn" id="rep-filter-today" onclick="setReportDateFilter('today')">Today</button>
             <button class="dash-pill-btn" id="rep-filter-yesterday" onclick="setReportDateFilter('yesterday')">Yesterday</button>
             <button class="dash-pill-btn" id="rep-filter-week" onclick="setReportDateFilter('week')">Last 7 Days</button>
             <button class="dash-pill-btn" id="rep-filter-month" onclick="setReportDateFilter('month')">This Month</button>
-            <button class="dash-pill-btn" id="rep-filter-all" onclick="setReportDateFilter('all')">All Time</button>
+            <button class="dash-pill-btn active" id="rep-filter-all" onclick="setReportDateFilter('all')">All Time</button>
           </div>
         </div>
 
@@ -180,9 +180,9 @@
     </div>
   </main>
 
-  <script src="shared.js"></script>
+  <script src="shared.js?v=20261205g"></script>
   <script>window.DEFAULT_REPORT_TAB = "gst";</script>
-  <script src="reports.js"></script>
+  <script src="reports.js?v=20261205g"></script>
   <script>
     document.addEventListener('DOMContentLoaded', () => {
       setTimeout(() => {

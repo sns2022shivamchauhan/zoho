@@ -20,8 +20,8 @@ function renderKOT() {
 
   // Filter KOT tickets by active stage
   const newTickets = kotTickets.filter(t => t.status === 'New Order');
-  const cookingTickets = kotTickets.filter(t => t.status === 'Cooking in Kitchen');
-  const servedTickets = kotTickets.filter(t => t.status === 'Served');
+  const cookingTickets = kotTickets.filter(t => t.status === 'Cooking in Kitchen' || t.status === 'Cooking');
+  const servedTickets = kotTickets.filter(t => t.status === 'Served' || t.status === 'Completed' || t.status === 'Ready to Serve');
 
   document.getElementById('count-new').textContent = newTickets.length;
   document.getElementById('count-cooking').textContent = cookingTickets.length;
@@ -39,7 +39,24 @@ function renderKOTCards(tickets, stage) {
     return `<div style="text-align: center; padding: 30px; color: var(--text-muted); font-size: 12px;">No orders in this stage</div>`;
   }
 
-  return tickets.map(t => `
+  return tickets.map(t => {
+    // Auto-recover items from ordersData or localStorage if empty
+    if (!t.items || t.items.length === 0) {
+      if (Array.isArray(ordersData)) {
+        const ord = ordersData.find(o => String(o.id) === String(t.orderId) || String(o.orderNumber) === String(t.orderNumber));
+        if (ord && Array.isArray(ord.items) && ord.items.length > 0) {
+          t.items = [...ord.items];
+        }
+      }
+      if (!t.items || t.items.length === 0) {
+        try {
+          const cached = localStorage.getItem('pos_order_items_' + t.orderId) || localStorage.getItem('pos_order_items_' + t.orderNumber);
+          if (cached) t.items = JSON.parse(cached);
+        } catch(e) {}
+      }
+    }
+
+    return `
     <div class="kot-card" id="card-${t.id}">
       <div class="kot-card-header">
         <span class="kot-card-table">
@@ -86,7 +103,8 @@ function renderKOTCards(tickets, stage) {
         ` : ''}
       </div>
     </div>
-  `).join('');
+  `;
+  }).join('');
 }
 
 async function updateTicketStatus(ticketId, newStatus) {
@@ -96,31 +114,44 @@ async function updateTicketStatus(ticketId, newStatus) {
   t.status = newStatus;
   saveKOTTickets();
 
-  // If marked Served, also update Master Order status in Zoho & local memory
+  // Instantly sync Master Order status across Active Bills, History & Reports
   if (t.orderId) {
-    const masterOrder = ordersData.find(o => String(o.id) === String(t.orderId));
-    if (masterOrder && newStatus === 'Served') {
-      masterOrder.status = 'Served';
-      if (isZohoReady && ZOHO.CREATOR) {
-        try {
-          await ZOHO.CREATOR.API.updateRecord({
-            reportName: 'All_Orders',
-            id: t.orderId,
+    const masterOrder = ordersData.find(o => String(o.id) === String(t.orderId) || String(o.orderNumber) === String(t.orderNumber));
+    if (masterOrder) {
+      masterOrder.status = newStatus;
+    }
+
+    try {
+      localStorage.setItem('pos_order_status_' + t.orderId, newStatus);
+      if (t.orderNumber) {
+        localStorage.setItem('pos_order_status_' + t.orderNumber, newStatus);
+      }
+    } catch(e) {}
+
+    // Synchronize to Zoho Creator
+    if (isZohoReady && ZOHO.CREATOR) {
+      try {
+        await ZOHO.CREATOR.API.updateRecord({
+          reportName: 'All_Orders',
+          id: t.orderId,
+          data: {
             data: {
-              data: {
-                Order_Status: 'Served'
-              }
+              Order_Status: newStatus
             }
-          });
-        } catch (e) {
-          console.warn('Zoho ticket status update error:', e);
-        }
+          }
+        });
+      } catch (e) {
+        console.warn('Zoho ticket status update error:', e);
       }
     }
   }
 
+  saveCachedMasterData();
   renderKOT();
-  if (currentActiveView === 'bills') renderActiveOrders();
+  if (typeof renderActiveOrders === 'function') renderActiveOrders();
+  if (typeof renderOrderHistory === 'function') renderOrderHistory();
+  if (typeof renderDashboard === 'function') renderDashboard();
+  if (typeof renderActiveReport === 'function') renderActiveReport();
 }
 
 function clearTicketFromKOT(ticketId) {

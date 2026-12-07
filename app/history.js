@@ -37,7 +37,7 @@ function getFilteredHistoryOrders() {
     const parseFn = (typeof parseOrderDate === 'function') ? parseOrderDate : (ord => new Date());
     const orderDate = parseFn(o);
     const timeStr = String(o.time || '').toLowerCase();
-    const isJustNow = timeStr.includes('just now') || timeStr.includes('today');
+    const isJustNow = timeStr.includes('just now');
 
     if (histDateRange === 'custom') {
       if (startCustom && orderDate < startCustom) return false;
@@ -279,6 +279,9 @@ function populateHistoryFilterDropdowns() {
 }
 
 async function refreshHistory() {
+  if (typeof hydratedOrderIds !== 'undefined' && hydratedOrderIds && typeof hydratedOrderIds.clear === 'function') {
+    hydratedOrderIds.clear();
+  }
   if (isZohoReady) {
     await loadLiveOrders();
   }
@@ -303,7 +306,11 @@ function renderOrderHistory() {
   const totalCount = filtered.length;
   const paidOrders = filtered.filter(o => o.payment === 'Paid');
   const pendingOrders = filtered.filter(o => o.payment !== 'Paid');
-  const totalRevenue = paidOrders.reduce((sum, o) => sum + (typeof calculateOrderTotal === 'function' ? calculateOrderTotal(o) : (o.total || 0)), 0);
+  const totalRevenue = paidOrders.reduce((sum, o) => {
+    const t = typeof calculateOrderTotal === 'function' ? calculateOrderTotal(o) : (parseFloat(o.total) || 0);
+    if (t > 0 && (!o.total || o.total <= 0)) o.total = t;
+    return sum + t;
+  }, 0);
 
   const countEl = document.getElementById('hist-total-count');
   const salesEl = document.getElementById('hist-total-sales');
@@ -315,6 +322,20 @@ function renderOrderHistory() {
   if (paidCountEl) paidCountEl.textContent = paidOrders.length;
   if (pendingCountEl) pendingCountEl.textContent = pendingOrders.length;
 
+  const tagsEl = document.getElementById('hist-active-filter-tags');
+  if (tagsEl && typeof isZohoReady !== 'undefined' && isZohoReady && totalCount > 0 && totalRevenue === 0) {
+    const warnId = 'hist-zoho-zero-hint';
+    if (!document.getElementById(warnId)) {
+      const hint = document.createElement('span');
+      hint.id = warnId;
+      hint.className = 'rep-active-tag';
+      hint.style.cssText = 'background: #fff7ed; color: #c2410c; border: 1px solid #fed7aa; cursor: pointer;';
+      hint.textContent = '⚠️ Zoho returned ₹0 — Click "Check Zoho Fields"';
+      hint.onclick = () => { if (typeof inspectZohoOrderData === 'function') inspectZohoOrderData(); };
+      tagsEl.appendChild(hint);
+    }
+  }
+
   if (filtered.length === 0) {
     tbody.innerHTML = `<tr><td colspan="9" style="text-align: center; color: var(--text-muted); padding: 36px; font-size: 13px;">🔍 No matching orders found in history.</td></tr>`;
     return;
@@ -322,10 +343,45 @@ function renderOrderHistory() {
 
   tbody.innerHTML = filtered.map(o => {
     const isPaid = o.payment === 'Paid';
+    const liveStatus = (typeof getOrderLiveStatus === 'function') ? getOrderLiveStatus(o) : (o.status || 'New Order');
     let statusClass = 'new';
-    if (o.status === 'Cooking in Kitchen') statusClass = 'cooking';
-    else if (o.status === 'Served' || o.status === 'Completed') statusClass = 'served';
+    let statusIcon = '🆕';
+    if (liveStatus === 'Cooking in Kitchen' || liveStatus === 'Cooking') {
+      statusClass = 'cooking';
+      statusIcon = '🍳';
+    } else if (liveStatus === 'Served' || liveStatus === 'Completed') {
+      statusClass = 'served';
+      statusIcon = '✅';
+    } else if (liveStatus === 'Ready to Serve' || liveStatus === 'Food Ready') {
+      statusClass = 'ready';
+      statusIcon = '🔔';
+    }
 
+    // Auto-recover items if empty
+    if (!o.items || o.items.length === 0) {
+      if (Array.isArray(kotTickets)) {
+        const kot = kotTickets.find(t => String(t.orderId) === String(o.id) || String(t.orderNumber) === String(o.orderNumber));
+        if (kot && Array.isArray(kot.items) && kot.items.length > 0) {
+          o.items = [...kot.items];
+        }
+      }
+      if (!o.items || o.items.length === 0) {
+        if (typeof getCachedItemsForOrder === 'function') {
+          const recovered = getCachedItemsForOrder(o.id, o.orderNumber);
+          if (recovered.length > 0) o.items = recovered;
+        } else {
+          try {
+            const cached = localStorage.getItem('pos_order_items_' + o.id) || localStorage.getItem('pos_order_items_' + o.orderNumber);
+            if (cached) {
+              const parsed = JSON.parse(cached);
+              if (Array.isArray(parsed) && parsed.length > 0) o.items = parsed;
+            }
+          } catch(e) {}
+        }
+      }
+    }
+
+    const displayTime = (typeof formatOrderDisplayTime === 'function') ? formatOrderDisplayTime(o) : (o.time || 'Just now');
     const grand = typeof calculateOrderTotal === 'function' ? calculateOrderTotal(o) : (o.total || 0);
     const isTakeaway = o.type === 'Takeaway' || o.table === 'Takeaway';
     const isDelivery = o.type === 'Delivery' || o.table === 'Delivery';
@@ -337,7 +393,7 @@ function renderOrderHistory() {
     return `
       <tr>
         <td><strong>#${o.orderNumber}</strong></td>
-        <td style="font-size: 12px; color: var(--text-muted);">${o.time || 'Just now'}</td>
+        <td style="font-size: 12px; color: var(--text-muted); font-weight: 600;">${displayTime}</td>
         <td>
           ${isTakeaway ? `
             <span style="background: #ffedd5; color: #c2410c; border: 1px solid #fed7aa; padding: 2px 8px; border-radius: 6px; font-weight: 700; font-size: 11px;">
@@ -356,7 +412,7 @@ function renderOrderHistory() {
         <td><strong>${o.customer || 'Guest'}</strong></td>
         <td style="max-width: 260px; font-size: 11px; color: var(--text-muted); line-height: 1.4;">${itemsSummary}</td>
         <td><strong style="color: #0f172a; font-size: 13px;">₹${grand.toFixed(2)}</strong></td>
-        <td><span class="status-pill status-${statusClass}">${o.status}</span></td>
+        <td><span class="status-pill status-${statusClass}">${statusIcon} ${liveStatus}</span></td>
         <td><span class="status-pill status-${isPaid ? 'paid' : 'unpaid'}">${o.payment}</span></td>
         <td>
           <button class="table-action-btn" onclick="openReceipt('${o.id}')" title="Re-print Thermal Receipt">

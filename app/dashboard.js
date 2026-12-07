@@ -33,26 +33,18 @@ function getFilteredDashboardOrders() {
   if (!ordersData || ordersData.length === 0) return [];
   if (dashboardTimeRange === 'all') return [...ordersData];
 
-  // For 'today' and 'week', check against modern date/timestamp if available,
-  // or fallback to all active/recent session orders if time format is just "hh:mm a".
+  const now = new Date();
+  const todayStr = now.toDateString();
+
   return ordersData.filter(o => {
-    if (!o.time) return true;
-    const timeStr = String(o.time).toLowerCase();
-    if (timeStr.includes('just now') || timeStr.includes('today')) return true;
+    const parseFn = (typeof parseOrderDate === 'function') ? parseOrderDate : (ord => new Date());
+    const d = parseFn(o);
 
-    // Try parsing date
-    const d = new Date(o.time);
-    if (isNaN(d.getTime())) {
-      // If it's just a time like "03:30 pm", it belongs to today's operations
-      return true;
-    }
-
-    const now = new Date();
     if (dashboardTimeRange === 'today') {
-      return d.toDateString() === now.toDateString();
+      return d.toDateString() === todayStr;
     } else if (dashboardTimeRange === 'week') {
       const diffDays = (now.getTime() - d.getTime()) / (1000 * 3600 * 24);
-      return diffDays <= 7;
+      return diffDays <= 7 && diffDays >= 0;
     }
     return true;
   });
@@ -381,9 +373,44 @@ function renderDashboardRecentOrders(orders) {
 
   tbody.innerHTML = recent.map(o => {
     const isPaid = o.payment === 'Paid';
+    const liveStatus = (typeof getOrderLiveStatus === 'function') ? getOrderLiveStatus(o) : (o.status || 'New Order');
+    const displayTime = (typeof formatOrderDisplayTime === 'function') ? formatOrderDisplayTime(o) : (o.time || 'Just now');
     let statusClass = 'new';
-    if (o.status === 'Cooking in Kitchen') statusClass = 'cooking';
-    else if (o.status === 'Served' || o.status === 'Completed') statusClass = 'served';
+    let statusIcon = '🆕';
+    if (liveStatus === 'Cooking in Kitchen' || liveStatus === 'Cooking') {
+      statusClass = 'cooking';
+      statusIcon = '🍳';
+    } else if (liveStatus === 'Served' || liveStatus === 'Completed') {
+      statusClass = 'served';
+      statusIcon = '✅';
+    } else if (liveStatus === 'Ready to Serve' || liveStatus === 'Food Ready') {
+      statusClass = 'ready';
+      statusIcon = '🔔';
+    }
+
+    // Auto-recover items if empty
+    if (!o.items || o.items.length === 0) {
+      if (Array.isArray(kotTickets)) {
+        const kot = kotTickets.find(t => String(t.orderId) === String(o.id) || String(t.orderNumber) === String(o.orderNumber));
+        if (kot && Array.isArray(kot.items) && kot.items.length > 0) {
+          o.items = [...kot.items];
+        }
+      }
+      if (!o.items || o.items.length === 0) {
+        if (typeof getCachedItemsForOrder === 'function') {
+          const recovered = getCachedItemsForOrder(o.id, o.orderNumber);
+          if (recovered.length > 0) o.items = recovered;
+        } else {
+          try {
+            const cached = localStorage.getItem('pos_order_items_' + o.id) || localStorage.getItem('pos_order_items_' + o.orderNumber);
+            if (cached) {
+              const parsed = JSON.parse(cached);
+              if (Array.isArray(parsed) && parsed.length > 0) o.items = parsed;
+            }
+          } catch(e) {}
+        }
+      }
+    }
 
     const grand = typeof calculateOrderTotal === 'function' ? calculateOrderTotal(o) : (o.total || 0);
     const isTakeaway = o.type === 'Takeaway' || o.table === 'Takeaway';
@@ -396,7 +423,7 @@ function renderDashboardRecentOrders(orders) {
     return `
       <tr>
         <td><strong>#${o.orderNumber}</strong></td>
-        <td style="font-size: 11px; color: var(--text-muted);">${o.time || 'Just now'}</td>
+        <td style="font-size: 11px; color: var(--text-muted); font-weight: 600;">${displayTime}</td>
         <td>
           ${isTakeaway ? `<span class="dash-badge-type takeaway">📦 Takeaway</span>` : 
             (isDelivery ? `<span class="dash-badge-type delivery">🛵 Delivery</span>` : 

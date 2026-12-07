@@ -198,6 +198,23 @@ function renderRunningTableOrder() {
   }
 
   // Pre-fill customer details as read-only
+  if (!activeOrder.items || activeOrder.items.length === 0) {
+    if (Array.isArray(kotTickets)) {
+      const kot = kotTickets.find(t => String(t.orderId) === String(activeOrder.id) || String(t.orderNumber) === String(activeOrder.orderNumber));
+      if (kot && Array.isArray(kot.items) && kot.items.length > 0) {
+        activeOrder.items = [...kot.items];
+      }
+    }
+  }
+  if (!activeOrder.items || activeOrder.items.length === 0) {
+    try {
+      const cached = localStorage.getItem('pos_order_items_' + activeOrder.id) || 
+                     localStorage.getItem('pos_order_items_' + activeOrder.orderNumber);
+      if (cached) activeOrder.items = JSON.parse(cached);
+    } catch(e) {}
+  }
+
+  const displayTime = (typeof formatOrderDisplayTime === 'function') ? formatOrderDisplayTime(activeOrder) : (activeOrder.time || 'Just now');
   const nameInput = document.getElementById('cust-name');
   const phoneInput = document.getElementById('cust-phone');
   if (nameInput) {
@@ -205,7 +222,7 @@ function renderRunningTableOrder() {
     nameInput.disabled = true;
   }
   if (phoneInput) {
-    phoneInput.value = activeOrder.phone ? activeOrder.phone : `Time: ${activeOrder.time}`;
+    phoneInput.value = activeOrder.phone ? activeOrder.phone : `Time: ${displayTime}`;
     phoneInput.disabled = true;
   }
 
@@ -215,14 +232,28 @@ function renderRunningTableOrder() {
   container.innerHTML = '';
 
   // 1. Running Order status banner
+  const liveStatus = (typeof getOrderLiveStatus === 'function') ? getOrderLiveStatus(activeOrder) : (activeOrder.status || 'New Order');
+  let statusClass = 'new';
+  let statusIcon = '🆕';
+  if (liveStatus === 'Cooking in Kitchen' || liveStatus === 'Cooking') {
+    statusClass = 'cooking';
+    statusIcon = '🍳';
+  } else if (liveStatus === 'Served' || liveStatus === 'Completed') {
+    statusClass = 'served';
+    statusIcon = '✅';
+  } else if (liveStatus === 'Ready to Serve' || liveStatus === 'Food Ready') {
+    statusClass = 'ready';
+    statusIcon = '🔔';
+  }
+
   const banner = document.createElement('div');
   banner.style.cssText = 'background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; font-size: 12px; display: flex; justify-content: space-between; align-items: center;';
   banner.innerHTML = `
     <div>
       <strong style="color: #1e40af; font-size: 13px;">${isTakeaway ? 'Takeaway' : 'Table ' + activeOrder.table} • Order #${activeOrder.orderNumber}</strong><br>
-      <span style="color: #64748b; font-size: 11px;">Kitchen Stage: <strong>${activeOrder.status}</strong></span>
+      <span style="color: #64748b; font-size: 11px;">Kitchen Stage: <strong>${liveStatus}</strong></span>
     </div>
-    <span class="status-pill status-${activeOrder.status === 'New Order' ? 'new' : (activeOrder.status === 'Cooking in Kitchen' ? 'cooking' : 'served')}">${activeOrder.status}</span>
+    <span class="status-pill status-${statusClass}">${statusIcon} ${liveStatus}</span>
   `;
   container.appendChild(banner);
 
@@ -297,16 +328,44 @@ function renderRunningTableOrder() {
   const newSubtotal = cart.reduce((acc, it) => acc + (it.price * it.qty), 0);
   const totalSubtotal = existingSubtotal + newSubtotal;
 
-  const cgst = (totalSubtotal * taxSettings.cgst) / 100;
-  const sgst = (totalSubtotal * taxSettings.sgst) / 100;
-  const grandTotal = totalSubtotal + cgst + sgst;
+  // Discount computation
+  let discountVal = 0;
+  const discInput = document.getElementById('cart-discount-input');
+  const discType = document.getElementById('cart-discount-type')?.value || 'flat';
+  let rawInput = 0;
+  if (discInput && discInput.value !== '' && !isNaN(parseFloat(discInput.value))) {
+    rawInput = parseFloat(discInput.value) || 0;
+  } else if (activeOrder && activeOrder.discount) {
+    rawInput = parseFloat(activeOrder.discount) || 0;
+    if (discInput) discInput.value = rawInput;
+  }
+
+  if (rawInput > 0) {
+    if (discType === 'percent') {
+      discountVal = (totalSubtotal * Math.min(100, Math.max(0, rawInput))) / 100;
+    } else {
+      discountVal = Math.min(totalSubtotal, Math.max(0, rawInput));
+    }
+  }
+
+  const taxable = Math.max(0, totalSubtotal - discountVal);
+  const cgstRate = (taxSettings && taxSettings.cgst !== undefined) ? taxSettings.cgst : 2.5;
+  const sgstRate = (taxSettings && taxSettings.sgst !== undefined) ? taxSettings.sgst : 2.5;
+  const cgst = (taxable * cgstRate) / 100;
+  const sgst = (taxable * sgstRate) / 100;
+  const grandTotal = taxable + cgst + sgst;
+
+  activeOrder.discount = discountVal;
+  activeOrder.total = grandTotal;
 
   const subTotalEl = document.getElementById('sub-total-val') || document.getElementById('summary-subtotal');
+  const discValEl = document.getElementById('discount-val');
   const cgstValEl = document.getElementById('cgst-val');
   const sgstValEl = document.getElementById('sgst-val');
   const grandEl = document.getElementById('grand-total-val') || document.getElementById('summary-grand');
   
   if (subTotalEl) subTotalEl.textContent = '₹' + totalSubtotal.toFixed(2);
+  if (discValEl) discValEl.textContent = '-₹' + discountVal.toFixed(2);
   if (cgstValEl) cgstValEl.textContent = '₹' + cgst.toFixed(2);
   if (sgstValEl) sgstValEl.textContent = '₹' + sgst.toFixed(2);
   if (grandEl) grandEl.textContent = '₹' + grandTotal.toFixed(2);
@@ -436,10 +495,27 @@ async function submitAddonToKOT() {
     alert(`✅ Add-on items for ${orderLabel} sent to Kitchen as a new preparation ticket!`);
   }
 
-  // 5. Update Master Bill Total
-  const subtotal = currentViewingOrder.items.reduce((acc, it) => acc + (it.price * it.qty), 0);
-  const tax = (subtotal * (taxSettings.cgst + taxSettings.sgst)) / 100;
-  currentViewingOrder.total = subtotal + tax;
+  // 5. Update Master Bill Total & Persist
+  const subtotal = currentViewingOrder.items.reduce((acc, it) => acc + ((parseFloat(it.price) || 0) * (parseInt(it.qty) || 1)), 0);
+  const disc = parseFloat(currentViewingOrder.discount || 0) || 0;
+  const taxable = Math.max(0, subtotal - disc);
+  const tax = (taxable * ((taxSettings.cgst || 0) + (taxSettings.sgst || 0))) / 100;
+  currentViewingOrder.total = taxable + tax;
+
+  try {
+    localStorage.setItem('pos_order_items_' + currentViewingOrder.id, JSON.stringify(currentViewingOrder.items));
+    if (currentViewingOrder.orderNumber) {
+      localStorage.setItem('pos_order_items_' + currentViewingOrder.orderNumber, JSON.stringify(currentViewingOrder.items));
+    }
+    if (currentViewingOrder.total > 0) {
+      localStorage.setItem('pos_order_total_' + currentViewingOrder.id, String(currentViewingOrder.total));
+      if (currentViewingOrder.orderNumber) {
+        localStorage.setItem('pos_order_total_' + currentViewingOrder.orderNumber, String(currentViewingOrder.total));
+      }
+    }
+  } catch(e) {}
+
+  if (typeof saveCachedMasterData === 'function') saveCachedMasterData();
 
   // Clear new add-ons queue
   cart = [];
@@ -623,6 +699,11 @@ function clearCart() {
   if (phoneInput) { phoneInput.value = ''; phoneInput.disabled = false; }
   if (tableLabel) tableLabel.textContent = 'None';
 
+  const discInput = document.getElementById('cart-discount-input');
+  if (discInput) discInput.value = '0';
+  const discValEl = document.getElementById('discount-val');
+  if (discValEl) discValEl.textContent = '-₹0.00';
+
   restorePunchOrderButton();
   renderTables();
   renderCart();
@@ -630,11 +711,39 @@ function clearCart() {
 
 function calculateCartTotals() {
   const subtotal = cart.reduce((acc, i) => acc + (i.price * i.qty), 0);
-  const cgst = (subtotal * taxSettings.cgst) / 100;
-  const sgst = (subtotal * taxSettings.sgst) / 100;
-  const grandTotal = subtotal + cgst + sgst;
-  return { subtotal, cgst, sgst, grandTotal };
+
+  // Discount computation
+  let discountVal = 0;
+  const discInput = document.getElementById('cart-discount-input');
+  const discType = document.getElementById('cart-discount-type')?.value || 'flat';
+  const rawInput = parseFloat(discInput?.value || 0) || 0;
+
+  if (rawInput > 0) {
+    if (discType === 'percent') {
+      discountVal = (subtotal * Math.min(100, Math.max(0, rawInput))) / 100;
+    } else {
+      discountVal = Math.min(subtotal, Math.max(0, rawInput));
+    }
+  }
+
+  const taxable = Math.max(0, subtotal - discountVal);
+  const cgstRate = (taxSettings && taxSettings.cgst !== undefined) ? taxSettings.cgst : 2.5;
+  const sgstRate = (taxSettings && taxSettings.sgst !== undefined) ? taxSettings.sgst : 2.5;
+  const cgst = (taxable * cgstRate) / 100;
+  const sgst = (taxable * sgstRate) / 100;
+  const grandTotal = taxable + cgst + sgst;
+
+  return { subtotal, discount: discountVal, discountRaw: rawInput, discountType: discType, taxable, cgst, sgst, grandTotal };
 }
+
+function onCartDiscountChange() {
+  if (currentViewingOrder) {
+    renderRunningTableOrder();
+  } else {
+    renderCart();
+  }
+}
+window.onCartDiscountChange = onCartDiscountChange;
 
 function renderCart() {
   if (currentViewingOrder) return;
@@ -658,6 +767,8 @@ function renderCart() {
       </div>
     `;
     if (subTotalEl) subTotalEl.textContent = '₹0.00';
+    const discValEl = document.getElementById('discount-val');
+    if (discValEl) discValEl.textContent = '-₹0.00';
     if (cgstValEl) cgstValEl.textContent = '₹0.00';
     if (sgstValEl) sgstValEl.textContent = '₹0.00';
     if (grandEl) grandEl.textContent = '₹0.00';
@@ -687,6 +798,8 @@ function renderCart() {
 
   const totals = calculateCartTotals();
   if (subTotalEl) subTotalEl.textContent = '₹' + totals.subtotal.toFixed(2);
+  const discValEl = document.getElementById('discount-val');
+  if (discValEl) discValEl.textContent = '-₹' + totals.discount.toFixed(2);
   if (cgstValEl) cgstValEl.textContent = '₹' + totals.cgst.toFixed(2);
   if (sgstValEl) sgstValEl.textContent = '₹' + totals.sgst.toFixed(2);
   if (grandEl) grandEl.textContent = '₹' + totals.grandTotal.toFixed(2);
@@ -743,17 +856,67 @@ async function submitOrder() {
         data: { data: verifiedOrder }
       });
 
-      if (resp && (resp.code === 3000 || resp.result === 'success' || (resp.data && resp.data.ID))) {
-        const orderId = resp.data ? (resp.data.ID || resp.data.id) : null;
+      const rawData = resp && resp.data;
+      const extractedId = rawData
+        ? (Array.isArray(rawData) ? (rawData[0]?.ID || rawData[0]?.id) : (rawData.ID || rawData.id))
+        : (resp && (resp.ID || resp.id));
+
+      if (resp && (resp.code === 3000 || resp.result === 'success' || extractedId)) {
+        const orderId = extractedId || null;
+        const totals = calculateCartTotals();
 
         if (orderId) {
+          const nowObj = new Date();
+          const nowTime = nowObj.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
+          const nowIso = nowObj.toISOString();
+          const cleanNum = (typeof formatOrderNumber === 'function') ? formatOrderNumber(null, orderId) : 'ORD-1';
+
           try {
             localStorage.setItem('pos_order_items_' + orderId, JSON.stringify(cartSnapshot));
+            localStorage.setItem('pos_order_time_' + orderId, nowTime);
+            localStorage.setItem('pos_order_datetime_' + orderId, nowIso);
+            localStorage.setItem('pos_order_fulltime_' + orderId, nowTime);
+            localStorage.setItem('pos_order_status_' + orderId, 'New Order');
+            if (totals.discount > 0) {
+              localStorage.setItem('pos_order_discount_' + orderId, String(totals.discount));
+            }
+            if (totals.grandTotal > 0) {
+              localStorage.setItem('pos_order_total_' + orderId, String(totals.grandTotal));
+            }
+            if (cleanNum) {
+              localStorage.setItem('pos_order_items_' + cleanNum, JSON.stringify(cartSnapshot));
+              localStorage.setItem('pos_order_time_' + cleanNum, nowTime);
+              localStorage.setItem('pos_order_datetime_' + cleanNum, nowIso);
+              localStorage.setItem('pos_order_fulltime_' + cleanNum, nowTime);
+              localStorage.setItem('pos_order_status_' + cleanNum, 'New Order');
+              if (totals.discount > 0) {
+                localStorage.setItem('pos_order_discount_' + cleanNum, String(totals.discount));
+              }
+              if (totals.grandTotal > 0) {
+                localStorage.setItem('pos_order_total_' + cleanNum, String(totals.grandTotal));
+              }
+            }
           } catch(e) {}
 
+          // Best-effort sync of Grand Total to Zoho Orders record (non-blocking)
+          if (totals.grandTotal > 0) {
+            const totalRounded = Math.round(totals.grandTotal * 100) / 100;
+            (async () => {
+              const fields = ['Grand_Total', 'Total_Amount', 'Total_Bill', 'Bill_Amount', 'Order_Total', 'Total', 'Amount', 'Net_Total'];
+              for (const f of fields) {
+                try {
+                  const uResp = await ZOHO.CREATOR.API.updateRecord({
+                    reportName: 'All_Orders',
+                    id: orderId,
+                    data: { data: { [f]: totalRounded } }
+                  });
+                  if (uResp && (uResp.code === 3000 || uResp.result === 'success' || (uResp.data && uResp.data.ID))) break;
+                } catch(e) {}
+              }
+            })();
+          }
+
           // Add initial KOT ticket for the kitchen
-          const nowTime = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
-          const cleanNum = (typeof formatOrderNumber === 'function') ? formatOrderNumber(null, orderId) : 'ORD-1';
           kotTickets.push({
             id: 'kot_' + orderId + '_1',
             orderId: orderId,
@@ -785,11 +948,14 @@ async function submitOrder() {
           }
         }
 
-        const dispNum = (typeof formatOrderNumber === 'function') ? formatOrderNumber(null, orderId) : 'ORD-1'; alert('✅ Order #' + dispNum + ' placed successfully & sent to Kitchen KOT!');
+        const dispNum = (typeof formatOrderNumber === 'function') ? formatOrderNumber(null, orderId) : 'ORD-1';
+        alert('✅ Order #' + dispNum + ' placed successfully & sent to Kitchen KOT!');
         clearCart();
 
-        await loadLiveOrders();
         await loadAllZohoData();
+        if (typeof renderActiveOrders === 'function') renderActiveOrders();
+        if (typeof renderOrderHistory === 'function') renderOrderHistory();
+        if (typeof renderDashboard === 'function') renderDashboard();
         switchView('kot');
       } else {
         alert('Notice: ' + (resp.message || JSON.stringify(resp)));
@@ -804,6 +970,51 @@ async function submitOrder() {
       }
     }
   } else {
+    const demoId = 'local_' + Date.now();
+    const nowObj = new Date();
+    const nowTime = nowObj.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
+    const nowIso = nowObj.toISOString();
+    const cleanNum = 'ORD-' + (ordersData.length + 1);
+    const totals = calculateCartTotals();
+
+    const newOrd = {
+      id: demoId,
+      orderNumber: cleanNum,
+      time: nowTime,
+      table: selectedTable ? selectedTable.name : currentOrderType,
+      type: currentOrderType,
+      customer: custName,
+      items: cartSnapshot,
+      discount: totals.discount,
+      total: totals.grandTotal,
+      status: 'New Order',
+      payment: 'Unpaid'
+    };
+    ordersData.unshift(newOrd);
+    try {
+      localStorage.setItem('pos_order_items_' + demoId, JSON.stringify(cartSnapshot));
+      localStorage.setItem('pos_order_time_' + demoId, nowTime);
+      localStorage.setItem('pos_order_datetime_' + demoId, nowIso);
+      localStorage.setItem('pos_order_fulltime_' + demoId, nowTime);
+      localStorage.setItem('pos_order_status_' + demoId, 'New Order');
+      if (totals.discount > 0) {
+        localStorage.setItem('pos_order_discount_' + demoId, String(totals.discount));
+      }
+      localStorage.setItem('pos_order_total_' + demoId, String(totals.grandTotal));
+    } catch(e) {}
+    kotTickets.push({
+      id: 'kot_' + demoId + '_1',
+      orderId: demoId,
+      orderNumber: cleanNum,
+      table: selectedTable ? selectedTable.name : currentOrderType,
+      customer: custName,
+      time: nowTime,
+      isAddon: false,
+      items: cartSnapshot,
+      status: 'New Order'
+    });
+    saveKOTTickets();
+    saveCachedMasterData();
     alert('Order placed successfully (Standalone Mode)!');
     clearCart();
     switchView('kot');
