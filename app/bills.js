@@ -420,29 +420,38 @@ async function payAndCompleteOrder(orderId) {
     const zohoRecordId = o.id || orderId;
     const totalRounded = grandTotal > 0 ? Math.round(grandTotal * 100) / 100 : 0;
     const payloads = totalRounded > 0 ? [
+      { Payment_Status: 'Paid', order_status: 'Completed', Grand_Total: totalRounded },
+      { Payment_Status: 'Paid', order_status: 'Completed' },
       { Payment_Status: 'Paid', Order_Status: 'Completed', Grand_Total: totalRounded },
       { Payment_Status: 'Paid', Order_Status: 'Completed', Total_Amount: totalRounded },
       { Payment_Status: 'Paid', Order_Status: 'Completed', Total: totalRounded },
       { Payment_Status: 'Paid', Order_Status: 'Completed' },
+      { Payment_Status: 'Paid', order_status: 'Served' },
       { Payment_Status: 'Paid', Order_Status: 'Served' },
       { Payment_Status: 'Paid' }
     ] : [
+      { Payment_Status: 'Paid', order_status: 'Completed' },
       { Payment_Status: 'Paid', Order_Status: 'Completed' },
+      { Payment_Status: 'Paid', order_status: 'Served' },
       { Payment_Status: 'Paid', Order_Status: 'Served' },
       { Payment_Status: 'Paid' }
     ];
-    for (const payData of payloads) {
-      try {
-        const resp = await ZOHO.CREATOR.API.updateRecord({
-          reportName: 'All_Orders',
-          id: zohoRecordId,
-          data: { data: payData }
-        });
-        if (resp && (resp.code === 3000 || resp.result === 'success' || (resp.data && resp.data.ID))) {
-          break;
+    if (typeof updateZohoOrderRecord === 'function') {
+      await updateZohoOrderRecord(zohoRecordId, payloads);
+    } else {
+      for (const payData of payloads) {
+        try {
+          const resp = await ZOHO.CREATOR.API.updateRecord({
+            reportName: 'All_Orders',
+            id: zohoRecordId,
+            data: { data: payData }
+          });
+          if (resp && (resp.code === 3000 || resp.result === 'success' || (resp.data && resp.data.ID))) {
+            break;
+          }
+        } catch (e) {
+          console.warn('Zoho pay update attempt failed:', payData, e);
         }
-      } catch (e) {
-        console.warn('Zoho pay update attempt failed:', payData, e);
       }
     }
 

@@ -316,7 +316,7 @@ function switchReportTab(tabName) {
   const titles = {
     sales: { title: '📊 Sales Summary Report', sub: 'Consolidated revenue, order counts, tax breakdown and average ticket size' },
     items: { title: '🍲 Item-wise Dish Sales Report', sub: 'Dish popularity, units sold, total revenue and category performance' },
-    channels: { title: '🛵 Order Channels Report', sub: 'Comparative analysis of Dine-In, Takeaway, and Home Delivery orders' },
+    channels: { title: '🛵 Order Channels Report', sub: 'Comparative analysis of Dine-In and Takeaway orders' },
     payments: { title: '💳 Payment & Settlement Report', sub: 'Collected cash/online payments vs unsettled active collections' },
     tables: { title: '🪑 Table Performance Report', sub: 'Dining table utilization rate, orders served, and revenue per table' },
     hourly: { title: '⏰ Peak Hours & Meal Slots Report', sub: 'Hourly demand analysis across Morning, Lunch, Evening, and Dinner slots' },
@@ -605,15 +605,14 @@ function renderItemsReport(orders) {
   `;
 }
 
-// 4. CHANNELS (DINE-IN / TAKEAWAY / DELIVERY) REPORT
+// 4. CHANNELS (DINE-IN / TAKEAWAY) REPORT
 function renderChannelsReport(orders) {
   const container = document.getElementById('report-table-container');
   if (!container) return;
 
   const channels = {
     'Dine-In': { count: 0, revenue: 0, itemsCount: 0 },
-    'Takeaway': { count: 0, revenue: 0, itemsCount: 0 },
-    'Delivery': { count: 0, revenue: 0, itemsCount: 0 }
+    'Takeaway': { count: 0, revenue: 0, itemsCount: 0 }
   };
 
   let grandTotal = 0;
@@ -621,8 +620,7 @@ function renderChannelsReport(orders) {
 
   orders.forEach(o => {
     const t = (o.type || 'Dine-In').trim();
-    const ch = (t === 'Takeaway' || o.table === 'Takeaway') ? 'Takeaway' :
-               ((t === 'Delivery' || o.table === 'Delivery') ? 'Delivery' : 'Dine-In');
+    const ch = (t === 'Takeaway' || o.table === 'Takeaway') ? 'Takeaway' : 'Dine-In';
 
     const tot = typeof calculateOrderTotal === 'function' ? calculateOrderTotal(o) : (o.total || 0);
     channels[ch].count++;
@@ -642,7 +640,7 @@ function renderChannelsReport(orders) {
     const aov = ch.count > 0 ? (ch.revenue / ch.count) : 0;
     return `
       <tr>
-        <td><strong>${chName === 'Dine-In' ? '🪑 Dine-In' : (chName === 'Takeaway' ? '📦 Takeaway' : '🛵 Delivery')}</strong></td>
+        <td><strong>${chName === 'Dine-In' ? '🪑 Dine-In' : '📦 Takeaway'}</strong></td>
         <td><strong>${ch.count}</strong></td>
         <td>${ch.itemsCount}</td>
         <td>₹${aov.toFixed(2)}</td>

@@ -10,10 +10,41 @@
   <script>
     (function () {
       try {
+        function extractViewParam(raw) {
+          if (!raw) return null;
+          var m = String(raw).match(/[?&]view=(pos|kot|bills|history|dashboard)\b/i);
+          return m ? m[1].toLowerCase() : null;
+        }
+
         var v = null;
         var p = new URLSearchParams(window.location.search);
         if (p.get('view')) {
-          v = p.get('view');
+          v = p.get('view').toLowerCase();
+        }
+
+        if (!v) {
+          v = extractViewParam(window.location.hash);
+        }
+
+        // Parent window hash / URL check for #Page:Smart_POS?view=kot|bills before generic 'smart'
+        if (!v) {
+          try {
+            if (window.parent && window.parent.location) {
+              v = extractViewParam(window.parent.location.hash) || extractViewParam(window.parent.location.href);
+            }
+          } catch (e) { }
+        }
+
+        if (!v) {
+          try {
+            if (window.top && window.top.location) {
+              v = extractViewParam(window.top.location.hash) || extractViewParam(window.top.location.href);
+            }
+          } catch (e) { }
+        }
+
+        if (!v && document.referrer) {
+          v = extractViewParam(document.referrer);
         }
 
         // 0. Check localStorage target view (set when clicking tabs from other forms)
@@ -158,7 +189,7 @@
             <div class="dash-kpi-icon-box">🛍️</div>
           </div>
           <div class="dash-kpi-val" id="dash-stat-orders">0</div>
-          <div class="dash-kpi-sub" id="dash-stat-orders-sub">0 Dine-In • 0 Takeaway • 0 Delivery</div>
+          <div class="dash-kpi-sub" id="dash-stat-orders-sub">0 Dine-In • 0 Takeaway</div>
         </div>
 
         <!-- 3. Table Occupancy -->
@@ -221,7 +252,6 @@
               <div class="dash-channel-stacked-bar">
                 <div class="dash-channel-seg dinein" id="dash-bar-dinein" style="width: 0%;"></div>
                 <div class="dash-channel-seg takeaway" id="dash-bar-takeaway" style="width: 0%;"></div>
-                <div class="dash-channel-seg delivery" id="dash-bar-delivery" style="width: 0%;"></div>
               </div>
               <div class="dash-channel-legend">
                 <div class="dash-legend-item">
@@ -229,9 +259,6 @@
                 </div>
                 <div class="dash-legend-item">
                   <span class="dot takeaway"></span> Takeaway: <span id="dash-txt-takeaway">0 (0%)</span>
-                </div>
-                <div class="dash-legend-item">
-                  <span class="dot delivery"></span> Delivery: <span id="dash-txt-delivery">0 (0%)</span>
                 </div>
               </div>
             </div>
@@ -444,7 +471,7 @@
     <main class="kot-layout" id="view-kot" style="display: none;">
       <div class="page-header-row">
         <h2>Live Kitchen Order Tickets (KOT)</h2>
-        <button class="btn btn-refresh" onclick="refreshKOT()">🔄 Refresh Kitchen</button>
+        <button class="btn btn-refresh" id="kot-refresh-btn" onclick="refreshKOT()">🔄 Refresh Kitchen</button>
       </div>
 
       <div class="kot-board">
@@ -547,7 +574,6 @@
               <option value="all">All Channels</option>
               <option value="Dine-In">🍽️ Dine-In</option>
               <option value="Takeaway">📦 Takeaway</option>
-              <option value="Delivery">🛵 Delivery</option>
             </select>
           </div>
 
@@ -700,7 +726,6 @@
               <option value="all">All Channels</option>
               <option value="Dine-In">🍽️ Dine-In</option>
               <option value="Takeaway">📦 Takeaway</option>
-              <option value="Delivery">🛵 Delivery</option>
             </select>
           </div>
 
@@ -777,11 +802,11 @@
   </div>
 
   <!-- SEPARATE, HIGHLY READABLE CODE MODULES -->
-  <script src="shared.js?v=20261205d"></script>
-  <script src="dashboard.js?v=20261205d"></script>
-  <script src="pos.js?v=20261205d"></script>
-  <script src="kot.js?v=20261205d"></script>
-  <script src="bills.js?v=20261205d"></script>
+  <script src="shared.js?v=20261210a"></script>
+  <script src="dashboard.js?v=20261209a"></script>
+  <script src="pos.js?v=20261210a"></script>
+  <script src="kot.js?v=20261208d"></script>
+  <script src="bills.js?v=20261208a"></script>
   <script src="history.js?v=20261205d"></script>
 </body>
 

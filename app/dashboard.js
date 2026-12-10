@@ -145,7 +145,7 @@ function renderDashboard() {
   if (elRev) elRev.textContent = '₹' + totalRevenue.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   if (elPendingRev) elPendingRev.textContent = '₹' + pendingRevenue.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' pending collection';
   if (elOrders) elOrders.textContent = totalOrdersCount;
-  if (elOrdersSub) elOrdersSub.textContent = `${dineInCount} Dine-In • ${takeawayCount} Takeaway • ${deliveryCount} Delivery`;
+  if (elOrdersSub) elOrdersSub.textContent = `${dineInCount} Dine-In • ${takeawayCount} Takeaway`;
   if (elOccupancy) elOccupancy.textContent = `${occupiedTables} / ${totalTables} Tables (${occupancyRate}%)`;
   if (elOccupancySub) elOccupancySub.textContent = `${availableTables} Available • ${occupiedTables} Occupied`;
   if (elOccBar) elOccBar.style.width = `${occupancyRate}%`;

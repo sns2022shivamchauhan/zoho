@@ -183,19 +183,37 @@ function loadCachedMasterData() {
 loadCachedMasterData();
 
 // Universal Cross-Page & Cross-Widget Tab Navigator
+function extractViewFromUrlString(raw) {
+  if (!raw) return '';
+  const m = String(raw).match(/[?&]view=(pos|kot|bills|history|dashboard)\b/i);
+  return m ? m[1].toLowerCase() : '';
+}
+
 function navigatePosTab(viewName) {
+  const targetView = String(viewName || 'pos').toLowerCase();
+  const safeView = encodeURIComponent(targetView);
   try {
-    localStorage.setItem('pos_target_view', viewName);
-    localStorage.setItem('pos_active_view', viewName);
+    localStorage.setItem('pos_target_view', targetView);
+    localStorage.setItem('pos_active_view', targetView);
   } catch(e) {}
 
   // 1. If already on index.html with tab switcher, switch tab immediately without page reload!
   if (typeof switchView === 'function' && document.getElementById('tab-pos')) {
-    switchView(viewName);
+    switchView(targetView);
     return;
   }
 
-  // 2. First Priority: Use Zoho Creator Widget SDK to navigate the parent window to Smart POS page
+  // 2. For KOT / Active Bills from another widget, open index.html directly inside the widget iframe
+  // with ?view= intact (Zoho Creator strips ?view= from #Page:Smart_POS unless Page Parameters are configured,
+  // and partitions localStorage across separate widgets, which otherwise resets back to New Order POS).
+  if (targetView === 'kot' || targetView === 'bills' || targetView === 'history') {
+    const currentParams = new URLSearchParams(window.location.search);
+    currentParams.set('view', targetView);
+    window.location.href = 'index.html?' + currentParams.toString();
+    return;
+  }
+
+  // 3. For New Order (POS): Use Zoho Creator Widget SDK to navigate parent window to Smart POS page
   try {
     if (typeof ZOHO !== 'undefined' && ZOHO.CREATOR && ZOHO.CREATOR.UTIL && typeof ZOHO.CREATOR.UTIL.navigateParentURL === 'function') {
       const currentParams = new URLSearchParams(window.location.search);
@@ -203,9 +221,9 @@ function navigatePosTab(viewName) {
       const sharedBy = currentParams.get('sharedBy') || '';
       const appLinkName = currentParams.get('appLinkName') || '';
 
-      let targetUrl = '#Page:Smart_POS';
+      let targetUrl = `#Page:Smart_POS?view=${safeView}`;
       if (serviceOrigin && sharedBy && appLinkName) {
-        targetUrl = `${serviceOrigin}/${sharedBy}/${appLinkName}/#Page:Smart_POS`;
+        targetUrl = `${serviceOrigin}/${sharedBy}/${appLinkName}/#Page:Smart_POS?view=${safeView}`;
       }
 
       ZOHO.CREATOR.UTIL.navigateParentURL({
@@ -219,25 +237,25 @@ function navigatePosTab(viewName) {
     console.warn('navigateParentURL error:', e);
   }
 
-  // 3. Second Priority: Try direct window.top location manipulation if accessible
+  // 4. Fallback: Try direct window.top location manipulation if accessible
   try {
     if (window.top && window.top.location) {
       const topHash = String(window.top.location.hash || '');
       if (topHash.includes('#Page:') || topHash.includes('#')) {
-        const newHash = topHash.replace(/#Page:[^&?#]+/, '#Page:Smart_POS');
+        const newHash = topHash.replace(/#Page:[^&?#]+(?:\?[^#]*)?/, `#Page:Smart_POS?view=${safeView}`);
         if (newHash !== topHash) {
           window.top.location.hash = newHash;
           return;
         }
       }
-      window.top.location.hash = '#Page:Smart_POS';
+      window.top.location.hash = `#Page:Smart_POS?view=${safeView}`;
       return;
     }
   } catch(e) {}
 
-  // 4. Fallback for iframe navigation: Redirect iframe to index.html with view parameter
+  // 5. Final fallback for iframe navigation
   const currentParams = new URLSearchParams(window.location.search);
-  currentParams.set('view', viewName);
+  currentParams.set('view', targetView);
   window.location.href = 'index.html?' + currentParams.toString();
 }
 window.navigatePosTab = navigatePosTab;
@@ -360,10 +378,14 @@ function findFieldValue(record, keywords) {
 
 // Smart View Detector: Accurately detects whether loaded inside Zoho Creator Dashboard or Smart POS
 function detectCurrentView() {
-  // 1. Direct URL Query Parameter (e.g. ?view=dashboard or ?view=pos or ?view=kot or ?view=bills)
+  // 1. Direct URL Query Parameter or Hash ?view= (e.g. ?view=dashboard or ?view=pos or ?view=kot or ?view=bills)
   try {
     const urlParams = new URLSearchParams(window.location.search);
-    if (urlParams.get('view')) return urlParams.get('view');
+    if (urlParams.get('view')) return urlParams.get('view').toLowerCase();
+    const hashView = extractViewFromUrlString(window.location.hash);
+    if (hashView) return hashView;
+    const refView = extractViewFromUrlString(document.referrer);
+    if (refView) return refView;
     const pg = (urlParams.get('page') || urlParams.get('pageName') || urlParams.get('page_name') || urlParams.get('pageLinkName') || '').toLowerCase();
     if (pg.includes('smart') || pg.includes('pos')) return 'pos';
     if (pg.includes('dash')) return 'dashboard';
@@ -373,9 +395,14 @@ function detectCurrentView() {
   try {
     if (typeof ZOHO !== 'undefined' && ZOHO.CREATOR && ZOHO.CREATOR.UTIL) {
       const initParams = (typeof ZOHO.CREATOR.UTIL.getInitParams === 'function') ? (ZOHO.CREATOR.UTIL.getInitParams() || {}) : {};
-      const queryParams = (typeof ZOHO.CREATOR.UTIL.getQueryParams === 'function') ? (ZOHO.CREATOR.UTIL.getQueryParams() || {}) : {};
+      const rawQp = (typeof ZOHO.CREATOR.UTIL.getQueryParams === 'function') ? ZOHO.CREATOR.UTIL.getQueryParams() : null;
+      const queryParams = (rawQp && typeof rawQp.then !== 'function') ? rawQp : {};
 
-      if (queryParams && queryParams.view) return queryParams.view;
+      if (queryParams && queryParams.view) return String(queryParams.view).toLowerCase();
+      if (initParams && initParams.view) return String(initParams.view).toLowerCase();
+
+      const envView = extractViewFromUrlString(initParams.envUrlFragment || '');
+      if (envView) return envView;
 
       const pName = String(
         initParams.page_name || 
@@ -401,12 +428,21 @@ function detectCurrentView() {
     return window.__earlyDetectedView;
   }
 
-  // 4. Parent Window Hash Check (Specifically checks Zoho Creator #Page:Smart_POS vs #Page:Dashboard)
+  // 4. Parent / Top Window Hash Check (Check ?view= first, then #Page:Smart_POS vs #Page:Dashboard)
   try {
     if (window.parent && window.parent.location) {
+      const pView = extractViewFromUrlString(window.parent.location.hash) || extractViewFromUrlString(window.parent.location.href);
+      if (pView) return pView;
       const parentHash = (window.parent.location.hash || '').toLowerCase();
       if (parentHash.includes('smart')) return 'pos';
       if (parentHash.includes('dash')) return 'dashboard';
+    }
+  } catch(e) {}
+
+  try {
+    if (window.top && window.top.location) {
+      const tView = extractViewFromUrlString(window.top.location.hash) || extractViewFromUrlString(window.top.location.href);
+      if (tView) return tView;
     }
   } catch(e) {}
 
@@ -435,7 +471,11 @@ function detectCurrentView() {
 window.detectCurrentView = detectCurrentView;
 
 // Instant Tab Switcher
-function switchView(viewName) {
+let userManuallySwitchedView = false;
+function switchView(viewName, isAutoInit) {
+  if (!isAutoInit) {
+    userManuallySwitchedView = true;
+  }
   currentActiveView = viewName;
 
   // Remove early head style if present so inline display styles take full effect
@@ -467,8 +507,22 @@ function switchView(viewName) {
     renderMenu();
   } else if (viewName === 'kot') {
     renderKOT();
+    if (!isAutoInit && isZohoReady && typeof loadLiveOrders === 'function') {
+      loadLiveOrders().then(() => {
+        loadKOTTickets();
+        if (currentActiveView === 'kot' && typeof renderKOT === 'function') renderKOT();
+        if (typeof renderActiveOrders === 'function') renderActiveOrders();
+      }).catch(() => {});
+    }
   } else if (viewName === 'bills') {
     renderActiveOrders();
+    if (!isAutoInit && isZohoReady && typeof loadLiveOrders === 'function') {
+      loadLiveOrders().then(() => {
+        loadKOTTickets();
+        if (currentActiveView === 'bills' && typeof renderActiveOrders === 'function') renderActiveOrders();
+        if (typeof renderKOT === 'function') renderKOT();
+      }).catch(() => {});
+    }
   } else if (viewName === 'history') {
     if (typeof renderOrderHistory === 'function') renderOrderHistory();
   }
@@ -845,23 +899,67 @@ function parseOrderDate(o) {
 }
 window.parseOrderDate = parseOrderDate;
 
-// Zoho Report Fetch Helper
-async function fetchZohoReport(candidateReportNames) {
-  const res = await fetchZohoReportWithMeta(candidateReportNames);
+// Zoho Report Fetch Helper (with discovered-name cache & parallel fallback probing)
+const REPORT_NONE_TTL_MS = 30 * 60 * 1000;
+
+async function fetchZohoReport(candidateReportNames, cacheKey) {
+  const res = await fetchZohoReportWithMeta(candidateReportNames, cacheKey);
   return res ? res.data : null;
 }
 
-async function fetchZohoReportWithMeta(candidateReportNames) {
-  if (!isZohoReady || !ZOHO.CREATOR) return null;
-  for (const repName of candidateReportNames) {
+async function fetchZohoReportWithMeta(candidateReportNames, cacheKey) {
+  if (!isZohoReady || !ZOHO.CREATOR || !Array.isArray(candidateReportNames) || candidateReportNames.length === 0) return null;
+
+  let orderedCandidates = [...candidateReportNames];
+  if (cacheKey) {
+    try {
+      const cachedRaw = localStorage.getItem('pos_report_cache_' + cacheKey);
+      if (cachedRaw) {
+        const cached = JSON.parse(cachedRaw);
+        if (cached && cached.name === '__NONE__' && cached.ts && (Date.now() - cached.ts < REPORT_NONE_TTL_MS)) {
+          return null;
+        }
+        if (cached && cached.name && cached.name !== '__NONE__') {
+          orderedCandidates = [cached.name, ...orderedCandidates.filter(n => n !== cached.name)];
+        }
+      }
+    } catch(e) {}
+  }
+
+  const tryOne = async (repName) => {
     try {
       const resp = await ZOHO.CREATOR.API.getAllRecords({ reportName: repName });
       if (resp && resp.data && Array.isArray(resp.data) && resp.data.length > 0) {
         return { reportName: repName, data: resp.data };
       }
-    } catch (e) {
-      // Continue next
+    } catch (e) {}
+    return null;
+  };
+
+  // Fast path: try primary / cached report name first (single call)
+  const firstHit = await tryOne(orderedCandidates[0]);
+  if (firstHit) {
+    if (cacheKey) {
+      try { localStorage.setItem('pos_report_cache_' + cacheKey, JSON.stringify({ name: firstHit.reportName, ts: Date.now() })); } catch(e) {}
     }
+    return firstHit;
+  }
+
+  // Parallel fallback probe for any remaining candidate names (avoids 10-15x sequential timeout stalls)
+  const rest = orderedCandidates.slice(1);
+  if (rest.length > 0) {
+    const results = await Promise.all(rest.map(tryOne));
+    const hit = results.find(Boolean);
+    if (hit) {
+      if (cacheKey) {
+        try { localStorage.setItem('pos_report_cache_' + cacheKey, JSON.stringify({ name: hit.reportName, ts: Date.now() })); } catch(e) {}
+      }
+      return hit;
+    }
+  }
+
+  if (cacheKey === 'order_items') {
+    try { localStorage.setItem('pos_report_cache_' + cacheKey, JSON.stringify({ name: '__NONE__', ts: Date.now() })); } catch(e) {}
   }
   return null;
 }
@@ -878,9 +976,18 @@ function loadKOTTickets() {
   }
   if (!Array.isArray(kotTickets)) kotTickets = [];
 
-  // Synchronize every active unpaid order into kotTickets so KOT never misses tickets
+  // Synchronize every active unpaid order into kotTickets and prune completed/paid tickets
   if (Array.isArray(ordersData) && ordersData.length > 0) {
+    const completedIds = new Set();
+    const completedNums = new Set();
+
     ordersData.forEach(o => {
+      if (o.payment === 'Paid' || o.status === 'Completed') {
+        if (o.id) completedIds.add(String(o.id));
+        if (o.orderNumber) completedNums.add(String(o.orderNumber));
+        return;
+      }
+
       if (o.payment !== 'Paid' && o.status !== 'Completed') {
         let existingTicket = kotTickets.find(t => 
           String(t.orderId) === String(o.id) || 
@@ -913,14 +1020,17 @@ function loadKOTTickets() {
             status: ticketStatus
           });
         } else {
-          // Update ticket items and status if empty or outdated
+          // Update ticket items and take the higher-ranked status between Zoho & local cache
           if ((!existingTicket.items || existingTicket.items.length === 0) && itemsForTicket.length > 0) {
             existingTicket.items = itemsForTicket;
           }
-          if (existingTicket.status && existingTicket.status !== 'New Order') {
-            o.status = existingTicket.status;
-          } else if (ticketStatus && ticketStatus !== 'New Order') {
+          const existingRank = (typeof getStatusRank === 'function') ? getStatusRank(existingTicket.status) : 1;
+          const liveRank = (typeof getStatusRank === 'function') ? getStatusRank(ticketStatus) : 1;
+          if (liveRank >= existingRank && ticketStatus) {
             existingTicket.status = ticketStatus;
+            o.status = ticketStatus;
+          } else if (existingTicket.status && existingTicket.status !== 'New Order') {
+            o.status = existingTicket.status;
           }
           if (ticketTime && !ticketTime.toLowerCase().includes('just now')) {
             existingTicket.time = ticketTime;
@@ -928,6 +1038,10 @@ function loadKOTTickets() {
         }
       }
     });
+
+    if (completedIds.size > 0 || completedNums.size > 0) {
+      kotTickets = kotTickets.filter(t => !completedIds.has(String(t.orderId)) && !completedNums.has(String(t.orderNumber)));
+    }
   }
   saveKOTTickets();
 }
@@ -943,15 +1057,34 @@ document.addEventListener('DOMContentLoaded', () => {
   startClock();
   applyRestaurantBranding();
 
-  // 1. Check if another page/form requested a specific tab via localStorage
-  let currentReqView = detectCurrentView();
+  // 1. Check if another page/form requested a specific tab via URL ?view=, parent hash, referrer, or localStorage
+  const initUrlParams = new URLSearchParams(window.location.search);
+  let explicitRequestedView = (initUrlParams.get('view') || '').toLowerCase()
+    || extractViewFromUrlString(window.location.hash)
+    || extractViewFromUrlString(document.referrer);
+  if (!explicitRequestedView) {
+    try {
+      if (window.parent && window.parent.location) {
+        explicitRequestedView = extractViewFromUrlString(window.parent.location.hash) || extractViewFromUrlString(window.parent.location.href);
+      }
+    } catch(e) {}
+  }
+  if (!explicitRequestedView) {
+    try {
+      if (window.top && window.top.location) {
+        explicitRequestedView = extractViewFromUrlString(window.top.location.hash) || extractViewFromUrlString(window.top.location.href);
+      }
+    } catch(e) {}
+  }
   try {
     const target = localStorage.getItem('pos_target_view');
     if (target) {
       localStorage.removeItem('pos_target_view');
-      currentReqView = target;
+      explicitRequestedView = explicitRequestedView || target.toLowerCase();
     }
   } catch(e) {}
+
+  let currentReqView = explicitRequestedView || detectCurrentView();
 
   // 2. Load cached master data immediately for ZERO-DELAY display (tables, dishes, active orders)
   loadCachedMasterData();
@@ -965,7 +1098,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // INSTANT ZERO-DELAY VIEW SWITCH: Set requested tab immediately before any network calls
   if (typeof switchView === 'function' && document.getElementById('tab-pos')) {
-    switchView(currentReqView);
+    switchView(currentReqView, true);
   }
 
   if (typeof ZOHO !== 'undefined' && ZOHO.CREATOR) {
@@ -978,10 +1111,29 @@ document.addEventListener('DOMContentLoaded', () => {
         if (syncEl) syncEl.textContent = 'Zoho Live Connected';
         console.log('Zoho Creator SDK successfully initialized!');
 
-        // Re-detect view ONLY IF no explicit ?view= query parameter was passed in URL
-        const urlParams = new URLSearchParams(window.location.search);
-        if (!urlParams.get('view')) {
+        // Check Zoho SDK queryParams (sync or Promise) & envUrlFragment for ?view= passed across widgets
+        let sdkRequestedView = '';
+        try {
+          if (ZOHO.CREATOR.UTIL && typeof ZOHO.CREATOR.UTIL.getQueryParams === 'function') {
+            const qp = await Promise.resolve(ZOHO.CREATOR.UTIL.getQueryParams());
+            if (qp && qp.view) sdkRequestedView = String(qp.view).toLowerCase();
+          }
+          if (!sdkRequestedView && ZOHO.CREATOR.UTIL && typeof ZOHO.CREATOR.UTIL.getInitParams === 'function') {
+            const ip = ZOHO.CREATOR.UTIL.getInitParams() || {};
+            if (ip.view) sdkRequestedView = String(ip.view).toLowerCase();
+            else sdkRequestedView = extractViewFromUrlString(ip.envUrlFragment || '');
+          }
+        } catch(e) {}
+        if (sdkRequestedView && !explicitRequestedView) {
+          explicitRequestedView = sdkRequestedView;
+          currentReqView = sdkRequestedView;
+        }
+
+        // Re-detect view ONLY if neither an explicit requested tab nor a user tab click happened
+        if (!explicitRequestedView && !userManuallySwitchedView) {
           currentReqView = detectCurrentView();
+        } else if (userManuallySwitchedView && currentActiveView) {
+          currentReqView = currentActiveView;
         }
 
         await loadAllZohoData();
@@ -1000,117 +1152,129 @@ document.addEventListener('DOMContentLoaded', () => {
         if (typeof renderDashboard === 'function') renderDashboard();
         if (typeof renderActiveReport === 'function') renderActiveReport();
 
+        const finalView = (userManuallySwitchedView && currentActiveView) ? currentActiveView : currentReqView;
         if (typeof switchView === 'function' && document.getElementById('tab-pos')) {
-          switchView(currentReqView);
+          switchView(finalView, true);
         }
       })
       .catch(function(err) {
         console.warn('Zoho SDK init failed:', err);
         if (syncEl) syncEl.textContent = 'Connection Error';
+        const finalView = (userManuallySwitchedView && currentActiveView) ? currentActiveView : currentReqView;
         if (typeof switchView === 'function' && document.getElementById('tab-pos')) {
-          switchView(currentReqView);
+          switchView(finalView, true);
         }
       });
   } else {
     const syncEl = document.getElementById('sync-status');
     if (syncEl) syncEl.textContent = 'Standalone Mode';
     loadKOTTickets();
+    const finalView = (userManuallySwitchedView && currentActiveView) ? currentActiveView : currentReqView;
     if (typeof switchView === 'function' && document.getElementById('tab-pos')) {
-      switchView(currentReqView);
+      switchView(finalView, true);
     }
   }
 });
 
-// Load Data from Zoho
+// Load Data from Zoho (Parallel fetch across Settings, Menu, Tables & Orders for fast cross-page loading)
 async function loadAllZohoData() {
-  // 1. Settings (Priority 1: Dynamic Restaurant Profile, Phone, Address, GSTIN, Logo, Taxes)
+  const settingsReports = [
+    'Restaurant_Settings_Report',
+    'Restaurant_Settings_Report1',
+    'Restaurant_Settings1_Report',
+    'Restaurant_Settings',
+    'Restaurant_Settings1',
+    'All_Restaurant_Settings',
+    'All_Restaurant_Settings1',
+    'Restaurant_Setting_Report',
+    'Restaurant_Setting_Report1',
+    'Restaurant_Setting',
+    'restaurant_settings_report',
+    'restaurant_settings'
+  ];
+
+  const orderItemsCandidates = [
+    'All_Order_Items', 'Order_Items_Report', 'Order_Items', 'All_Order_Item',
+    'Order_Item_Report', 'Order_Item', 'All_order_items', 'order_items',
+    'order_items_Report', 'Order_Items1', 'All_Order_Items1',
+    'Orders_Order_Items', 'Orders_Items', 'All_Orders_Order_Items', 'Orders_order_items'
+  ];
+
+  // Fetch Settings, Food Menu, Dish Categories, Tables, Orders, and Order Items in parallel
+  const [settingsMeta, dishes, categoriesRows, tables, ordersMeta, orderItemsRows] = await Promise.all([
+    fetchZohoReportWithMeta(settingsReports, 'settings').catch(() => null),
+    fetchZohoReport(['All_Food_Menus', 'Food_Menu', 'Food_Menu_Report', 'All_Food_Menu', 'Food_Menus'], 'menu').catch(() => null),
+    fetchZohoReport(['All_Dish_Categories', 'Dish_Categories', 'Dish_Categories_Report', 'All_Categories', 'Categories', 'All_Dish_Category', 'Dish_Category'], 'categories').catch(() => null),
+    fetchZohoReport(['All_Dining_Tables', 'Dining_Tables', 'Dining_Tables_Report', 'All_Tables'], 'tables').catch(() => null),
+    fetchZohoReportWithMeta(['All_Orders', 'Orders', 'Orders_Report'], 'orders').catch(() => null),
+    fetchZohoReport(orderItemsCandidates, 'order_items').catch(() => null)
+  ]);
+
+  // 1. Apply Settings
   try {
-    const settingsReports = [
-      'Restaurant_Settings_Report',
-      'Restaurant_Settings_Report1',
-      'Restaurant_Settings1_Report',
-      'Restaurant_Settings',
-      'Restaurant_Settings1',
-      'All_Restaurant_Settings',
-      'All_Restaurant_Settings1',
-      'Restaurant_Setting_Report',
-      'Restaurant_Setting_Report1',
-      'Restaurant_Setting',
-      'restaurant_settings_report',
-      'restaurant_settings'
-    ];
+    if (settingsMeta && Array.isArray(settingsMeta.data) && settingsMeta.data.length > 0) {
+      const rep = settingsMeta.reportName;
+      const s = settingsMeta.data[settingsMeta.data.length - 1];
+      restaurantSettings._matchedReportName = rep;
+      restaurantSettings.id = s.ID || s.id || '';
+      restaurantSettings._availableFields = Object.keys(s);
 
-    for (const rep of settingsReports) {
-      try {
-        const resp = await ZOHO.CREATOR.API.getAllRecords({ reportName: rep });
-        if (resp && resp.data && Array.isArray(resp.data) && resp.data.length > 0) {
-          // Always pick the latest record (newest submitted record)
-          const s = resp.data[resp.data.length - 1];
-          restaurantSettings._matchedReportName = rep;
-          restaurantSettings.id = s.ID || s.id || '';
-          restaurantSettings._availableFields = Object.keys(s);
+      const rName = findFieldValue(s, ['Restaurant_Name1', 'restaurant_name1', 'Restaurant_Name', 'restaurant_name', 'single_line', 'single_line1', 'name', 'restaurant']);
+      if (rName && String(rName).trim()) restaurantSettings.name = String(rName).trim();
 
-          const rName = findFieldValue(s, ['Restaurant_Name1', 'restaurant_name1', 'Restaurant_Name', 'restaurant_name', 'single_line', 'single_line1', 'name', 'restaurant']);
-          if (rName && String(rName).trim()) restaurantSettings.name = String(rName).trim();
+      const rTag = findFieldValue(s, ['tagline', 'subtitle', 'tag_line', 'slogan', 'single_line1']);
+      if (rTag && String(rTag).trim()) restaurantSettings.tagline = String(rTag).trim();
 
-          const rTag = findFieldValue(s, ['tagline', 'subtitle', 'tag_line', 'slogan', 'single_line1']);
-          if (rTag && String(rTag).trim()) restaurantSettings.tagline = String(rTag).trim();
-
-          const rPhone = findFieldValue(s, ['phone_number', 'phonenumber', 'phone', 'mobile', 'mobile_number', 'contact', 'contact_number', 'phone_no']);
-          if (rPhone) {
-            restaurantSettings.phone = (typeof rPhone === 'object') ? (rPhone.display_value || rPhone.phone_number || rPhone.value || '') : String(rPhone).trim();
-          }
-
-          const rAddr = findFieldValue(s, ['address', 'location', 'restaurant_address', 'full_address', 'address_line_1', 'city']);
-          if (rAddr) {
-            if (typeof rAddr === 'object') {
-              const parts = [
-                rAddr.address_line_1,
-                rAddr.address_line_2,
-                rAddr.district_city,
-                rAddr.state_province,
-                rAddr.postal_code,
-                rAddr.country
-              ].filter(Boolean);
-              restaurantSettings.address = rAddr.display_value || parts.join(', ') || '';
-            } else {
-              restaurantSettings.address = String(rAddr).trim();
-            }
-          }
-
-          const rGst = findFieldValue(s, ['gst_number', 'gstnumber', 'gstin', 'gst_no', 'gst', 'tax_number', 'single_line2']);
-          if (rGst && String(rGst).trim()) restaurantSettings.gstin = String(rGst).trim();
-
-          const rFssai = findFieldValue(s, ['fssai', 'fssai_number', 'fssai_no', 'license_number']);
-          if (rFssai && String(rFssai).trim()) restaurantSettings.fssai = String(rFssai).trim();
-
-          const rCgst = findFieldValue(s, ['cgst', 'cgst_rate', 'tax_cgst']);
-          if (rCgst !== undefined && rCgst !== null && rCgst !== '') {
-            restaurantSettings.cgst = parseFloat(rCgst) || 0;
-            taxSettings.cgst = restaurantSettings.cgst;
-          }
-          const rSgst = findFieldValue(s, ['sgst', 'sgst_rate', 'tax_sgst']);
-          if (rSgst !== undefined && rSgst !== null && rSgst !== '') {
-            restaurantSettings.sgst = parseFloat(rSgst) || 0;
-            taxSettings.sgst = restaurantSettings.sgst;
-          }
-
-          const rLogo = findFieldValue(s, ['logo', 'restaurant_logo', 'logo_image', 'image', 'photo', 'icon', 'file_upload']);
-          if (rLogo) {
-            if (typeof rLogo === 'string') restaurantSettings.logo = rLogo;
-            else if (typeof rLogo === 'object' && rLogo.url) restaurantSettings.logo = rLogo.url;
-          }
-
-          const rFooter = findFieldValue(s, ['receipt_footer', 'footer_message', 'footer_note', 'thank_you_message', 'notes']);
-          if (rFooter && String(rFooter).trim()) restaurantSettings.footerMessage = String(rFooter).trim();
-
-          saveCachedRestaurantSettings();
-          applyRestaurantBranding();
-          break; // Stop after first successful settings report
-        }
-      } catch (err) {
-        // Continue to next report candidate
+      const rPhone = findFieldValue(s, ['phone_number', 'phonenumber', 'phone', 'mobile', 'mobile_number', 'contact', 'contact_number', 'phone_no']);
+      if (rPhone) {
+        restaurantSettings.phone = (typeof rPhone === 'object') ? (rPhone.display_value || rPhone.phone_number || rPhone.value || '') : String(rPhone).trim();
       }
+
+      const rAddr = findFieldValue(s, ['address', 'location', 'restaurant_address', 'full_address', 'address_line_1', 'city']);
+      if (rAddr) {
+        if (typeof rAddr === 'object') {
+          const parts = [
+            rAddr.address_line_1,
+            rAddr.address_line_2,
+            rAddr.district_city,
+            rAddr.state_province,
+            rAddr.postal_code,
+            rAddr.country
+          ].filter(Boolean);
+          restaurantSettings.address = rAddr.display_value || parts.join(', ') || '';
+        } else {
+          restaurantSettings.address = String(rAddr).trim();
+        }
+      }
+
+      const rGst = findFieldValue(s, ['gst_number', 'gstnumber', 'gstin', 'gst_no', 'gst', 'tax_number', 'single_line2']);
+      if (rGst && String(rGst).trim()) restaurantSettings.gstin = String(rGst).trim();
+
+      const rFssai = findFieldValue(s, ['fssai', 'fssai_number', 'fssai_no', 'license_number']);
+      if (rFssai && String(rFssai).trim()) restaurantSettings.fssai = String(rFssai).trim();
+
+      const rCgst = findFieldValue(s, ['cgst', 'cgst_rate', 'tax_cgst']);
+      if (rCgst !== undefined && rCgst !== null && rCgst !== '') {
+        restaurantSettings.cgst = parseFloat(rCgst) || 0;
+        taxSettings.cgst = restaurantSettings.cgst;
+      }
+      const rSgst = findFieldValue(s, ['sgst', 'sgst_rate', 'tax_sgst']);
+      if (rSgst !== undefined && rSgst !== null && rSgst !== '') {
+        restaurantSettings.sgst = parseFloat(rSgst) || 0;
+        taxSettings.sgst = restaurantSettings.sgst;
+      }
+
+      const rLogo = findFieldValue(s, ['logo', 'restaurant_logo', 'logo_image', 'image', 'photo', 'icon', 'file_upload']);
+      if (rLogo) {
+        if (typeof rLogo === 'string') restaurantSettings.logo = rLogo;
+        else if (typeof rLogo === 'object' && rLogo.url) restaurantSettings.logo = rLogo.url;
+      }
+
+      const rFooter = findFieldValue(s, ['receipt_footer', 'footer_message', 'footer_note', 'thank_you_message', 'notes']);
+      if (rFooter && String(rFooter).trim()) restaurantSettings.footerMessage = String(rFooter).trim();
+
+      saveCachedRestaurantSettings();
+      applyRestaurantBranding();
     }
   } catch (e) {
     console.warn('Error loading restaurant settings:', e);
@@ -1122,35 +1286,153 @@ async function loadAllZohoData() {
     if (typeof updateLivePreview === 'function') updateLivePreview();
   }
 
-  // 2. Food Menu
+  // 2. Apply Dish Categories & Food Menu
   try {
-    const dishes = await fetchZohoReport(['All_Food_Menus', 'Food_Menu', 'Food_Menu_Report', 'All_Food_Menu', 'Food_Menus']);
+    const categoryById = {};
+    const masterCategoryNames = [];
+    const seenMasterLower = new Set();
+
+    const extractCatText = (rawVal) => {
+      if (!rawVal) return '';
+      if (Array.isArray(rawVal)) return rawVal.length > 0 ? extractCatText(rawVal[0]) : '';
+      if (typeof rawVal === 'object') {
+        const refId = rawVal.ID || rawVal.id || '';
+        const text = rawVal.Category_Name || rawVal.category_name || rawVal.Dish_Category || rawVal.display_value || rawVal.Name || rawVal.name || rawVal.value || '';
+        if (text && String(text).trim()) return String(text).trim();
+        if (refId && categoryById[String(refId)]) return categoryById[String(refId)];
+        return '';
+      }
+      const str = String(rawVal).trim();
+      if (!str || str === 'null' || str === 'undefined') return '';
+      if (categoryById[str]) return categoryById[str];
+      return str;
+    };
+
+    if (Array.isArray(categoriesRows) && categoriesRows.length > 0) {
+      categoriesRows.forEach(c => {
+        let cName = findFieldValue(c, [
+          'Category_Name', 'category_name', 'Category Name',
+          'Dish_Category', 'dish_category', 'Category', 'category',
+          'Name', 'name', 'Title', 'title'
+        ]);
+        cName = extractCatText(cName || c.display_value);
+        if (!cName) {
+          for (const k of Object.keys(c)) {
+            if (k !== 'ID' && k !== 'id' && typeof c[k] === 'string' && c[k].trim()) {
+              cName = c[k].trim();
+              break;
+            }
+          }
+        }
+        if (cName) {
+          const cid = c.ID || c.id;
+          if (cid) categoryById[String(cid)] = cName;
+          const low = cName.toLowerCase();
+          if (!seenMasterLower.has(low)) {
+            seenMasterLower.add(low);
+            masterCategoryNames.push(cName);
+          }
+        }
+      });
+    }
+
+    const masterLookupLower = {};
+    masterCategoryNames.forEach(n => { masterLookupLower[n.toLowerCase()] = n; });
+
+    const extractStatusTextLocal = (val) => {
+      if (val === undefined || val === null) return '';
+      if (typeof val === 'object') return String(val.display_value || val.value || val.name || '').trim();
+      return String(val).trim();
+    };
+
+    const isDishAvailableFlag = (dishOrStatus) => {
+      if (dishOrStatus && typeof dishOrStatus === 'object') {
+        if (dishOrStatus.isAvailable === false) return false;
+        dishOrStatus = dishOrStatus.status;
+      }
+      const norm = extractStatusTextLocal(dishOrStatus).toLowerCase().replace(/[\s_-]+/g, ' ');
+      if (!norm) return true;
+      if (
+        norm === 'out of stock' || norm === 'outofstock' ||
+        norm === 'unavailable' || norm === 'not available' ||
+        norm === 'sold out' || norm === 'soldout' ||
+        norm === 'disabled' || norm === 'inactive' ||
+        norm === 'no' || norm === 'false' || norm === '0' ||
+        norm.includes('out of stock') || norm.includes('sold out')
+      ) {
+        return false;
+      }
+      return true;
+    };
+    window.isMenuDishAvailable = isDishAvailableFlag;
+
     if (dishes && dishes.length > 0) {
       menuData = dishes.map(m => {
-        let cat = 'Main Course';
-        if (m.Category) {
-          cat = typeof m.Category === 'object' ? (m.Category.Category_Name || m.Category.display_value || 'Main Course') : m.Category;
+        let rawCat = findFieldValue(m, [
+          'Category', 'Dish_Categories', 'Dish_Category', 'Dish_Category_Name',
+          'Food_Category', 'Category_Name', 'Select_Category', 'Menu_Category',
+          'categories', 'category', 'dish_categories', 'dish_category'
+        ]);
+        if (!rawCat) {
+          for (const k of Object.keys(m)) {
+            if (k.toLowerCase().includes('cat') && m[k]) {
+              rawCat = m[k];
+              break;
+            }
+          }
         }
+        let cat = extractCatText(rawCat);
+        if (cat && masterLookupLower[cat.toLowerCase()]) {
+          cat = masterLookupLower[cat.toLowerCase()];
+        }
+        if (!cat) cat = 'Main Course';
+
+        const rawStatus = findFieldValue(m, [
+          'Status', 'status', 'Availability', 'availability',
+          'Stock_Status', 'stock_status', 'Item_Status', 'item_status', 'In_Stock', 'in_stock'
+        ]);
+        const statusText = extractStatusTextLocal(rawStatus);
+        const available = isDishAvailableFlag(statusText);
+
         return {
           id: m.ID,
-          name: m.Dish_Name || 'Dish',
-          price: parseFloat(m.Price || 0),
+          name: m.Dish_Name || findFieldValue(m, ['Item_Name', 'Name', 'Dish']) || 'Dish',
+          price: parseFloat(m.Price || findFieldValue(m, ['Rate', 'Amount']) || 0),
           category: cat,
+          status: statusText,
+          isAvailable: available,
           isVeg: true
         };
       });
+    }
 
-      const cats = new Set(['All']);
-      menuData.forEach(m => cats.add(m.category));
-      categoriesData = Array.from(cats);
+    // Build categoriesData starting with All, then all Zoho Dish Categories, then any extra dish categories
+    const finalCats = ['All'];
+    const addedLower = new Set(['all']);
+    masterCategoryNames.forEach(cName => {
+      const low = cName.toLowerCase();
+      if (!addedLower.has(low)) {
+        addedLower.add(low);
+        finalCats.push(cName);
+      }
+    });
+    menuData.forEach(m => {
+      const cName = String(m.category || '').trim();
+      const low = cName.toLowerCase();
+      if (cName && !addedLower.has(low)) {
+        addedLower.add(low);
+        finalCats.push(cName);
+      }
+    });
+    if (finalCats.length > 1 || (dishes && dishes.length > 0)) {
+      categoriesData = finalCats;
     }
   } catch (e) {
-    console.warn('Error loading Food Menu:', e);
+    console.warn('Error loading Food Menu / Categories:', e);
   }
 
-  // 3. Tables
+  // 3. Apply Tables
   try {
-    const tables = await fetchZohoReport(['All_Dining_Tables', 'Dining_Tables', 'Dining_Tables_Report', 'All_Tables']);
     if (tables && tables.length > 0) {
       tablesData = tables.map(t => ({
         id: t.ID,
@@ -1163,9 +1445,9 @@ async function loadAllZohoData() {
     console.warn('Error loading Tables:', e);
   }
 
-  // 4. Live Orders
+  // 4. Process Live Orders using already-fetched data
   try {
-    await loadLiveOrders();
+    await loadLiveOrders(ordersMeta, orderItemsRows);
   } catch (e) {
     console.warn('Error loading Orders:', e);
   }
@@ -1688,6 +1970,51 @@ async function fetchSingleZohoOrderRecord(repName, recordId, appN) {
   return { rec: null, err: lastErr };
 }
 
+async function updateZohoOrderRecord(recordId, payloadCandidates) {
+  if (!isZohoReady || !ZOHO || !ZOHO.CREATOR || !ZOHO.CREATOR.API || typeof ZOHO.CREATOR.API.updateRecord !== 'function') {
+    return false;
+  }
+  if (!recordId || String(recordId).startsWith('local_')) return false;
+
+  const repCandidates = Array.from(new Set([activeOrdersReportName || 'All_Orders', 'All_Orders', 'Orders', 'Orders_Report']));
+  const appN = getZohoAppName();
+  const list = Array.isArray(payloadCandidates) ? payloadCandidates : [payloadCandidates];
+
+  const isOk = (resp) => {
+    if (!resp || resp.error) return false;
+    if (resp.code !== undefined && resp.code !== 3000) return false;
+    return resp.code === 3000 || resp.result === 'success' || Boolean(resp.data && (resp.data.ID || resp.data.id));
+  };
+
+  for (const payload of list) {
+    if (!payload || typeof payload !== 'object') continue;
+    for (const rep of repCandidates) {
+      try {
+        const resp = await ZOHO.CREATOR.API.updateRecord({
+          reportName: rep,
+          id: recordId,
+          data: { data: payload }
+        });
+        if (isOk(resp)) return true;
+      } catch (e) {}
+
+      if (appN) {
+        try {
+          const resp2 = await ZOHO.CREATOR.API.updateRecord({
+            appName: appN,
+            reportName: rep,
+            id: recordId,
+            data: { data: payload }
+          });
+          if (isOk(resp2)) return true;
+        } catch (e2) {}
+      }
+    }
+  }
+  return false;
+}
+window.updateZohoOrderRecord = updateZohoOrderRecord;
+
 async function inspectZohoOrderData() {
   if (!isZohoReady || !ZOHO.CREATOR) {
     alert('Zoho SDK connected nahi hai. Standalone mode me hain.');
@@ -1731,9 +2058,11 @@ async function inspectZohoOrderData() {
 }
 window.inspectZohoOrderData = inspectZohoOrderData;
 
+let isHydratingOrders = false;
 async function hydrateMissingOrdersFromZoho(maxImmediateCount) {
   if (!isZohoReady || !ZOHO.CREATOR || !ZOHO.CREATOR.API) return;
   if (!Array.isArray(ordersData) || ordersData.length === 0) return;
+  if (isHydratingOrders) return;
 
   // Target orders missing items or total (newest first so visible top rows hydrate immediately)
   const allMissing = [...ordersData]
@@ -1742,17 +2071,19 @@ async function hydrateMissingOrdersFromZoho(maxImmediateCount) {
       if (!o || !o.id) return false;
       const idStr = String(o.id);
       if (idStr.startsWith('local_') || hydratedOrderIds.has(idStr)) return false;
-      return !Array.isArray(o.items) || o.items.length === 0 || !o.total || o.total <= 0;
+      return !Array.isArray(o.items) || o.items.length === 0 || !o.total || o.total <= 0 || !o.time || o.time === '-';
     });
 
   if (allMissing.length === 0) return;
 
+  isHydratingOrders = true;
   const missing = (maxImmediateCount && maxImmediateCount > 0) ? allMissing.slice(0, maxImmediateCount) : allMissing;
   const appN = getZohoAppName();
-  const BATCH_SIZE = 5;
+  const BATCH_SIZE = 8;
   let anyUpdated = false;
 
-  for (let i = 0; i < missing.length; i += BATCH_SIZE) {
+  try {
+    for (let i = 0; i < missing.length; i += BATCH_SIZE) {
     const batch = missing.slice(i, i + BATCH_SIZE);
     const results = await Promise.all(batch.map(async (ord) => {
       const res = await fetchSingleZohoOrderRecord(activeOrdersReportName || 'All_Orders', ord.id, appN);
@@ -1820,6 +2151,7 @@ async function hydrateMissingOrdersFromZoho(maxImmediateCount) {
       if (typeof renderOrderHistory === 'function') renderOrderHistory();
       if (typeof renderDashboard === 'function') renderDashboard();
       if (typeof renderActiveReport === 'function') renderActiveReport();
+      if (typeof loadKOTTickets === 'function') loadKOTTickets();
       if (typeof renderKOT === 'function') renderKOT();
     }
   }
@@ -1827,19 +2159,28 @@ async function hydrateMissingOrdersFromZoho(maxImmediateCount) {
   if (anyUpdated) {
     saveCachedMasterData();
   }
+  } finally {
+    isHydratingOrders = false;
+  }
 }
 
-async function loadLiveOrders() {
-  // Fetch orders and order items subform report in parallel
-  const [ordersMeta, orderItemsRows] = await Promise.all([
-    fetchZohoReportWithMeta(['All_Orders', 'Orders', 'Orders_Report']),
-    fetchZohoReport([
-      'All_Order_Items', 'Order_Items_Report', 'Order_Items', 'All_Order_Item',
-      'Order_Item_Report', 'Order_Item', 'All_order_items', 'order_items',
-      'order_items_Report', 'Order_Items1', 'All_Order_Items1',
-      'Orders_Order_Items', 'Orders_Items', 'All_Orders_Order_Items', 'Orders_order_items'
-    ])
-  ]);
+async function loadLiveOrders(prefetchedOrdersMeta, prefetchedOrderItemsRows) {
+  // Fetch orders and order items subform report in parallel (unless prefetched by loadAllZohoData)
+  const orderItemsCandidates = [
+    'All_Order_Items', 'Order_Items_Report', 'Order_Items', 'All_Order_Item',
+    'Order_Item_Report', 'Order_Item', 'All_order_items', 'order_items',
+    'order_items_Report', 'Order_Items1', 'All_Order_Items1',
+    'Orders_Order_Items', 'Orders_Items', 'All_Orders_Order_Items', 'Orders_order_items'
+  ];
+
+  let ordersMeta = prefetchedOrdersMeta;
+  let orderItemsRows = prefetchedOrderItemsRows;
+  if (ordersMeta === undefined) {
+    [ordersMeta, orderItemsRows] = await Promise.all([
+      fetchZohoReportWithMeta(['All_Orders', 'Orders', 'Orders_Report'], 'orders'),
+      fetchZohoReport(orderItemsCandidates, 'order_items')
+    ]);
+  }
   const liveOrders = ordersMeta ? ordersMeta.data : null;
   if (ordersMeta && ordersMeta.reportName) activeOrdersReportName = ordersMeta.reportName;
   if (liveOrders && liveOrders.length > 0) {
@@ -2033,12 +2374,7 @@ async function loadLiveOrders() {
 
     syncTableOccupancy();
 
-    // Hydrate newest 15 missing orders immediately before initial render, then continue rest in background
-    try {
-      await hydrateMissingOrdersFromZoho(15);
-    } catch (err) {
-      console.warn('Immediate order hydration note:', err);
-    }
+    // Do NOT block initial page render waiting for per-order getRecordById calls; hydrate cleanly in background
     hydrateMissingOrdersFromZoho().catch(err => console.warn('Background order hydration note:', err));
   }
 }

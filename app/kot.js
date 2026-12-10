@@ -4,11 +4,33 @@
  */
 
 async function refreshKOT() {
-  if (isZohoReady) {
-    await loadLiveOrders();
+  const btn = document.getElementById('kot-refresh-btn');
+  const origHtml = btn ? btn.innerHTML : '🔄 Refresh Kitchen';
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '⏳ Refreshing...';
   }
-  loadKOTTickets();
-  renderKOT();
+  try {
+    if (typeof hydratedOrderIds !== 'undefined' && hydratedOrderIds && typeof hydratedOrderIds.clear === 'function') {
+      hydratedOrderIds.clear();
+    }
+    if (typeof isZohoReady !== 'undefined' && isZohoReady) {
+      if (typeof loadLiveOrders === 'function') {
+        await loadLiveOrders();
+      }
+    }
+    if (typeof loadKOTTickets === 'function') loadKOTTickets();
+    renderKOT();
+    if (typeof renderActiveOrders === 'function') renderActiveOrders();
+    if (typeof renderTables === 'function') renderTables();
+  } catch (err) {
+    console.warn('Refresh Kitchen error:', err);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = origHtml;
+    }
+  }
 }
 
 function renderKOT() {
@@ -128,18 +150,29 @@ async function updateTicketStatus(ticketId, newStatus) {
       }
     } catch(e) {}
 
-    // Synchronize to Zoho Creator
-    if (isZohoReady && ZOHO.CREATOR) {
+    // Synchronize to Zoho Creator (try exact lowercase `order_status` field link name first, with fallbacks)
+    if (isZohoReady && ZOHO.CREATOR && !String(t.orderId).startsWith('local_')) {
+      const statusPayloads = [
+        { order_status: newStatus },
+        { Order_Status: newStatus }
+      ];
+      if (newStatus === 'Cooking in Kitchen') {
+        statusPayloads.push({ order_status: 'Cooking' }, { Order_Status: 'Cooking' });
+      } else if (newStatus === 'Served') {
+        statusPayloads.push({ order_status: 'Ready to Serve' }, { Order_Status: 'Ready to Serve' });
+      }
+      statusPayloads.push({ Status: newStatus });
+
       try {
-        await ZOHO.CREATOR.API.updateRecord({
-          reportName: 'All_Orders',
-          id: t.orderId,
-          data: {
-            data: {
-              Order_Status: newStatus
-            }
-          }
-        });
+        if (typeof updateZohoOrderRecord === 'function') {
+          await updateZohoOrderRecord(t.orderId, statusPayloads);
+        } else {
+          await ZOHO.CREATOR.API.updateRecord({
+            reportName: 'All_Orders',
+            id: t.orderId,
+            data: { data: { order_status: newStatus } }
+          });
+        }
       } catch (e) {
         console.warn('Zoho ticket status update error:', e);
       }

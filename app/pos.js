@@ -17,26 +17,14 @@ function renderTables() {
   const barTitle = document.querySelector('.bar-title');
   const legend = document.querySelector('.tables-bar .legend');
 
-  // Handle Takeaway Order Mode: Show New Takeaway button + running active takeaways
+  // Handle Takeaway Order Mode: Show running active takeaways
   if (currentOrderType === 'Takeaway') {
     if (barTitle) barTitle.innerHTML = '📦 Takeaway Orders:';
     if (legend) legend.innerHTML = '<span style="font-size: 11px; color: #ea580c; font-weight: 600;">Click any order to Add Items or Pay</span>';
 
     container.innerHTML = '';
 
-    // 1. Button for starting a fresh new takeaway order
-    const isNewActive = !currentViewingOrder;
-    const newBtn = document.createElement('div');
-    newBtn.className = `table-pill ${isNewActive ? 'selected' : ''}`;
-    newBtn.style.cssText = 'background: #eff6ff; border: 1.5px dashed #3b82f6; color: #1d4ed8; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 14px; min-width: 130px;';
-    newBtn.innerHTML = `<span>➕ New Takeaway</span>`;
-    newBtn.onclick = () => {
-      resetToNewOrderMode();
-      renderTables();
-    };
-    container.appendChild(newBtn);
-
-    // 2. Find all active (unpaid) Takeaway orders
+    // Find all active (unpaid) Takeaway orders
     const activeTakeaways = ordersData.filter(o => 
       (o.type === 'Takeaway' || o.table === 'Takeaway') && 
       o.payment !== 'Paid' && 
@@ -46,7 +34,7 @@ function renderTables() {
     if (activeTakeaways.length === 0) {
       const emptyMsg = document.createElement('div');
       emptyMsg.style.cssText = 'padding: 8px 12px; color: var(--text-muted); font-size: 12px; display: flex; align-items: center;';
-      emptyMsg.textContent = 'No running takeaway orders. Click "+ New Takeaway" to punch order.';
+      emptyMsg.textContent = 'No running takeaway orders. Add items to cart to punch a new takeaway order.';
       container.appendChild(emptyMsg);
     } else {
       activeTakeaways.forEach(o => {
@@ -572,9 +560,10 @@ function renderCategories() {
   if (!container) return;
   container.innerHTML = '';
 
+  const activeCatLower = String(currentCategory || 'All').trim().toLowerCase();
   categoriesData.forEach(cat => {
     const pill = document.createElement('div');
-    pill.className = `cat-pill ${cat === currentCategory ? 'active' : ''}`;
+    pill.className = `cat-pill ${String(cat || '').trim().toLowerCase() === activeCatLower ? 'active' : ''}`;
     pill.textContent = cat;
     pill.onclick = () => {
       currentCategory = cat;
@@ -593,9 +582,10 @@ function renderMenu() {
   const searchInput = document.getElementById('search-input');
   const query = searchInput ? searchInput.value.toLowerCase().trim() : '';
 
-  let filtered = menuData;
+  let filtered = menuData.filter(d => (typeof isMenuDishAvailable === 'function' ? isMenuDishAvailable(d) : d.isAvailable !== false));
   if (currentCategory !== 'All') {
-    filtered = filtered.filter(d => d.category === currentCategory);
+    const activeCatLower = String(currentCategory || '').trim().toLowerCase();
+    filtered = filtered.filter(d => String(d.category || '').trim().toLowerCase() === activeCatLower);
   }
   if (query) {
     filtered = filtered.filter(d => d.name.toLowerCase().includes(query));
@@ -642,6 +632,10 @@ function filterDishes() {
 function addToCart(dishId) {
   const dish = menuData.find(d => d.id === dishId);
   if (!dish) return;
+  if (dish.isAvailable === false || (typeof isMenuDishAvailable === 'function' && !isMenuDishAvailable(dish))) {
+    alert(`⚠️ "${dish.name}" is currently Out Of Stock.`);
+    return;
+  }
 
   const existing = cart.find(i => i.id === dishId);
   if (existing) {
